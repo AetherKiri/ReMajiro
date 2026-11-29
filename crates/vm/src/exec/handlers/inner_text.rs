@@ -7,6 +7,7 @@ pub(super) const HASHES: &[u32] = &[
     0xB5A1E3C9, 0x5B87A41D, 0x30FA2A29, 0x5C9ED743, 0xD4066E31, 0x4133D7A9, 0xF1F8A206,
     0x82FD765B, 0x2CB1BC41, 0x6621F84D, 0x88B4B26C, 0xB0CE081A, 0x507F22C6, 0x824D124F,
     0x25D92502, 0xBBF35806, 0x8CFC4573, 0xC32E286F, 0xBA81EF8D, 0x32D0236C,
+    0x877445CE, 0x0C6D0129, 0x6E080825, 0x728876A3, 0x3F401BBD, 0x8D8D8817, 0xE6A97E70,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_text<H: Host>(
@@ -18,6 +19,11 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x877445CE => {
+                host.load_font(arg_from_top(args, count, 0).and_then(Value::as_str_bytes).unwrap_or_default());
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x32D0236C => {
                 let name = arg_from_top(args, count, 0)
                     .and_then(Value::as_str_bytes)
@@ -64,23 +70,53 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(position));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0x6621F84D => {
+            0x6621F84D | 0x0C6D0129 => {
                 let position = arg_int_from_top(args, count, 0);
-                self.stack.push(Value::int(self.text_pos_backtrack(position)));
+                let previous = if hash == 0x0C6D0129 && position >= 0 {
+                    self.text_pos_backtrack_from(position, true)
+                } else {
+                    self.text_pos_backtrack(position)
+                };
+                self.stack.push(Value::int(previous));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0x88B4B26C => {
+            0x728876A3 | 0x6E080825 => {
+                let position = arg_int_from_top(args, count, 0);
+                let next = next_history_position(&self.text.history_buf, position, hash == 0x6E080825);
+                self.stack.push(Value::int(next));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x88B4B26C | 0x3F401BBD => {
                 let mut total = 0i32;
                 let mut position = self.text_pos_backtrack(-1);
                 loop {
                     let previous = position;
-                    position = self.text_pos_backtrack_from(position, true);
+                    position = self.text_pos_backtrack_from(position, hash == 0x88B4B26C);
                     total = total.saturating_add(1);
                     if position == previous {
                         break;
                     }
                 }
                 self.stack.push(Value::int(total));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x8D8D8817 => {
+                let latest = self.text_pos_backtrack(-1);
+                let previous = self.text_pos_backtrack(latest);
+                let buffer = &mut self.text.history_buf;
+                if let Ok(end) = usize::try_from(previous.saturating_add(5)) {
+                    if end <= buffer.len() {
+                        let cleared = buffer.len() - end;
+                        buffer.copy_within(..end, cleared);
+                        buffer[..cleared].fill(0);
+                    }
+                }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xE6A97E70 => {
+                self.text.history_buf.fill(0);
+                self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
             0xB0CE081A => {
@@ -627,6 +663,25 @@ fn history_record_at(buffer: &[u8], position: i32) -> Option<(&[u8], usize)> {
         return None;
     }
     Some((buffer.get(start..nul)?, footer_end))
+}
+fn next_history_position(buffer: &[u8], position: i32, wipe_only: bool) -> i32 {
+    let end = buffer.len() as i32;
+    let start = if position == -1 { end } else { position };
+    let mut latest = None;
+    let mut current = start;
+    while let Some((_, next)) = history_record_at(buffer, current) {
+        current = next as i32;
+        if current >= end {
+            break;
+        }
+        if text_pos_is_valid(buffer, current, wipe_only) {
+            latest = Some(current);
+        } else if latest.is_some() && (history_byte(buffer, current) != b'\\'
+            || history_byte(buffer, current + 1) == b'p') {
+            break;
+        }
+    }
+    latest.unwrap_or(start)
 }
 fn text_pos_is_valid(buffer: &[u8], position: i32, force_newline: bool) -> bool {
     if !(0..40_000).contains(&position) {

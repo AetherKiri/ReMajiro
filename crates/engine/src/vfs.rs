@@ -22,6 +22,8 @@ const VOLUME_SUFFIXES: [&str; 13] = [
 struct ArchiveChanges {
     mounted: Vec<ArcIndex>,
     released: std::collections::HashSet<String>,
+    pictures: HashMap<String, PathBuf>,
+    picture_dir: Option<PathBuf>,
 }
 pub struct Vfs {
     changes: std::sync::RwLock<ArchiveChanges>,
@@ -39,6 +41,30 @@ struct RemoteFile {
     size: u64,
 }
 impl Vfs {
+    pub(crate) fn set_picture_dir(&self, root: &Path) {
+        let mut changes = self.changes.write().unwrap_or_else(|p| p.into_inner());
+        changes.picture_dir = Some(root.to_owned());
+        changes.pictures.clear();
+        for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                changes.pictures.insert(entry.file_name().to_string_lossy().to_lowercase(), path);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn write_picture(&self, name: &str, data: &[u8]) -> Result<(), String> {
+        let filename = name.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).ok_or("empty picture name")?;
+        if filename.contains(':') || filename == "." || filename == ".." { return Err("invalid picture name".into()); }
+        let filename = if filename.contains('.') { filename.to_owned() } else { format!("{filename}.rct") };
+        let mut changes = self.changes.write().unwrap_or_else(|p| p.into_inner());
+        let root = changes.picture_dir.as_ref().ok_or("no writable picture directory")?;
+        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let path = root.join(&filename);
+        crate::storage::write_atomic(&path, data)?;
+        changes.pictures.insert(filename.to_lowercase(), path);
+        Ok(())
+    }
     /// Only mount active resource volumes. Backup, installer and save directories
     /// frequently contain files with the same names as the game's scripts.
     pub fn installed(root: &Path) -> Result<Self, String> {
@@ -95,7 +121,7 @@ impl Vfs {
         if changes.mounted.iter().chain(&self.archives).any(|a| a.archive_stem().eq_ignore_ascii_case(stem)) {
             return released;
         }
-        let Some(path) = self.find_path(&format!("{stem}.arc")) else { return false; };
+        let Some(path) = self.find_asset_path(&format!("{stem}.arc")) else { return false; };
         let Ok(archive) = ArcIndex::open(path) else { return false; };
         changes.mounted.insert(0, archive);
         true
@@ -294,6 +320,12 @@ impl Vfs {
         None
     }
     pub fn find_path(&self, name: &str) -> Option<PathBuf> {
+        if let Some(path) = self.changes.read().unwrap_or_else(|p| p.into_inner()).pictures.get(&name.to_lowercase()) {
+            return Some(path.clone());
+        }
+        self.find_asset_path(name)
+    }
+    fn find_asset_path(&self, name: &str) -> Option<PathBuf> {
         if name.starts_with('\\') || name.starts_with('/') || name.contains(':')
             || name.split(['/', '\\']).any(|s| s == "..") {
             return None;

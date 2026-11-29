@@ -1,12 +1,43 @@
 use std::time::SystemTime;
 use winit::window::WindowAttributes;
 pub fn install() {
+    #[cfg(target_os = "macos")]
+    engine::platform_services::install_desktop(macos::services());
     #[cfg(windows)]
     {
         engine::platform_services::install_message_choice(Box::new(message_box));
     }
     #[cfg(any(unix, windows))]
     engine::platform_services::install_save_time_formatter(Box::new(format_last_write_time));
+}
+#[cfg(target_os = "macos")]
+mod macos {
+    use core_foundation_sys::{base::CFRelease, locale::*};
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::NSString;
+
+    pub(super) fn services() -> engine::platform_services::DesktopServices {
+        engine::platform_services::DesktopServices {
+            clipboard_revision: || unsafe { NSPasteboard::generalPasteboard().changeCount() as i64 },
+            clipboard_read: || unsafe {
+                NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString)
+                    .map(|s| s.to_string()).unwrap_or_default()
+            },
+            clipboard_write: |text| unsafe {
+                let board = NSPasteboard::generalPasteboard();
+                board.clearContents();
+                board.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
+            },
+            double_click_ms: || unsafe { (objc2_app_kit::NSEvent::doubleClickInterval() * 1000.0).round() as u32 },
+            system_locale: || unsafe {
+                let locale = CFLocaleCopyCurrent();
+                if locale.is_null() { return 0; }
+                let code = CFLocaleGetWindowsLocaleCodeFromLocaleIdentifier(CFLocaleGetIdentifier(locale));
+                CFRelease(locale.cast());
+                code
+            },
+        }
+    }
 }
 #[cfg(unix)]
 fn format_last_write_time(modified: SystemTime) -> Option<String> {

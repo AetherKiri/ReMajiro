@@ -16,6 +16,7 @@ impl EngineHost {
         self.input_snapshot_generation = self.input_snapshot_generation.wrapping_add(1);
         self.snapshot_button_edges = [false; 3];
         self.input_contexts.clear();
+        self.mouse_capture = Default::default();
         self.viewport_offset = (0, 0);
     }
     pub(super) fn mouse_x_impl(&mut self) -> i32 {
@@ -62,6 +63,12 @@ impl EngineHost {
     }
     pub fn take_cursor_warp(&mut self) -> Option<(i32, i32)> {
         self.pending_cursor_warp.take()
+    }
+    pub fn take_cursor_request(&mut self) -> Option<(&'static str, String)> {
+        if let Some(path) = self.pending_cursor_image.take() {
+            return Some(("majiro_cursor_image", path.to_string_lossy().into_owned()));
+        }
+        std::mem::take(&mut self.pending_window_focus).then(|| ("majiro_window_focus", String::new()))
     }
     pub fn take_cursor_visibility(&mut self) -> Option<bool> {
         self.cursor_visibility_dirty
@@ -356,6 +363,16 @@ impl EngineHost {
         }
         None
     }
+    pub(super) fn poll_mouse_capture_impl(&mut self) -> Vec<HotspotEvent> {
+        let mut wheel = 0;
+        if self.mouse_capture.active && self.mouse_capture.callbacks[2] != 0 {
+            for (bit, index) in [INDEX_PGUP, INDEX_PGDN, INDEX_AUX].into_iter().enumerate() {
+                if self.consume_snapshot_edge(index, 60) { wheel |= 1 << bit; }
+            }
+        }
+        let point = (self.mouse_x_impl(), self.mouse_y_impl());
+        self.mouse_capture.poll(point, self.clock_timestamp_ms as u32, wheel)
+    }
     pub(super) fn deliver_input_impl(&mut self, input: Input) {
         vm::text_trace!(
             "[HOST] INPUT_DELIVER now={} event={input:?}", self.clock_timestamp_ms
@@ -366,6 +383,9 @@ impl EngineHost {
                 self.mouse_pos = (x, y);
                 self.cursor_inside = true;
                 self.pointer_moved_since_keyboard = true;
+                let point = (self.mouse_x_impl(), self.mouse_y_impl());
+                self.mouse_capture.update(PointerButton::Left, true, point, self.clock_timestamp_ms as u32);
+                self.mouse_capture.update(PointerButton::Left, false, point, self.clock_timestamp_ms as u32);
                 self.set_live_index(INDEX_LEFT, true);
                 self.set_live_index(INDEX_LEFT, false);
             }
@@ -382,6 +402,8 @@ impl EngineHost {
                 self.mouse_pos = (x, y);
                 self.cursor_inside = true;
                 self.pointer_moved_since_keyboard = true;
+                let point = (self.mouse_x_impl(), self.mouse_y_impl());
+                self.mouse_capture.update(button, pressed, point, self.clock_timestamp_ms as u32);
                 let index = match button {
                     PointerButton::Left => INDEX_LEFT,
                     PointerButton::Right => INDEX_RIGHT,
@@ -389,12 +411,20 @@ impl EngineHost {
                 };
                 self.set_live_index(index, pressed);
             }
-            Input::Key { virtual_key, pressed } => self.deliver_key(virtual_key, pressed),
+            Input::Key { virtual_key, pressed } => {
+                if let Some(key) = self.physical_keys.get_mut(usize::from(virtual_key)) {
+                    if pressed && (*key & 2) == 0 { *key |= 3; }
+                    if !pressed { *key &= 1; }
+                }
+                if self.keyboard_enabled { self.deliver_key(virtual_key, pressed); }
+            }
             Input::Wheel { up } => {
                 self.stamp_live_edge(if up { INDEX_PGUP } else { INDEX_PGDN });
             }
             Input::Focused(focused) => {
                 if !focused {
+                    self.mouse_capture.cancel();
+                    self.physical_keys.fill(0);
                     self.key_live_held.fill(false);
                 }
             }

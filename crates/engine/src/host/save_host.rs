@@ -39,16 +39,7 @@ impl EngineHost {
     ) -> bool {
         self.save_last_command_active = true;
         let name = self.save_slot_name(slot);
-        let mut save = save.clone();
-        save.thumbnail = self.save_thumbnail.clone();
-        if let Some(thumbnail) = &save.thumbnail {
-            save.header.thumb_w = thumbnail.width;
-            save.header.thumb_h = thumbnail.height;
-        } else {
-            save.header.thumb_w = 0;
-            save.header.thumb_h = 0;
-        }
-        let bytes = match write_sav_with_layout(&mut save, &self.sav_layout) {
+        let bytes = match self.serialize_save(save) {
             Ok(bytes) => bytes,
             Err(error) => {
                 eprintln!("[SAVE] failed to serialize {}: {}", name, error);
@@ -64,6 +55,18 @@ impl EngineHost {
         }
         eprintln!("[SAVE] wrote {}", name);
         true
+    }
+    pub(super) fn serialize_save(&self, source: &SavFile) -> Result<Vec<u8>, formats::save::SaveError> {
+        let mut save = source.clone();
+        save.thumbnail = self.save_thumbnail.clone();
+        if let Some(thumbnail) = &save.thumbnail {
+            save.header.thumb_w = thumbnail.width;
+            save.header.thumb_h = thumbnail.height;
+        } else {
+            save.header.thumb_w = 0;
+            save.header.thumb_h = 0;
+        }
+        write_sav_with_layout(&mut save, &self.sav_layout)
     }
     pub(super) fn save_write_system_impl(&mut self, system: &MssFile) -> bool {
         let mut system = system.clone();
@@ -238,7 +241,10 @@ impl EngineHost {
                 return None;
             }
         };
-        match read_sav_with_layout(&bytes, &self.sav_layout) {
+        self.deserialize_save(&name, &bytes)
+    }
+    pub(super) fn deserialize_save(&mut self, name: &str, bytes: &[u8]) -> Option<SavFile> {
+        match read_sav_with_layout(bytes, &self.sav_layout) {
             Ok(save) => {
                 self.save_description = nul_trim(&save.header.description).to_vec();
                 self.save_thumbnail = save.thumbnail.clone();

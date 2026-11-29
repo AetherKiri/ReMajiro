@@ -19,6 +19,7 @@ pub enum Flow {
     Poll,
     Wait,
     WaitUntilMicros(u64),
+    AnimationFrame,
 }
 #[derive(Debug)]
 pub struct FrameOutcome {
@@ -472,7 +473,7 @@ impl GameSession {
                 Flow::WaitUntilMicros(deadline_us) if deadline_us < 16_667 => {
                     Flow::WaitUntilMicros(deadline_us)
                 }
-                _ => Flow::WaitUntilMicros(16_667),
+                _ => Flow::AnimationFrame,
             };
         }
         if self.vm.native_fast_forward_active() {
@@ -498,11 +499,15 @@ impl GameSession {
     }
     pub fn pause_movies(&mut self, paused: bool) { self.host.pause_movies(paused); }
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.host.take_input_dialog() }
+    pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.host.take_file_dialog() }
+    pub fn take_cursor_request(&mut self) -> Option<(&'static str, String)> { self.host.take_cursor_request() }
+    pub fn answer_export(&mut self, path: Option<std::path::PathBuf>) { self.host.answer_export(path); }
     pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.host.take_message_box() }
     pub fn answer_message_box(&mut self, accept: bool) { self.host.answer_message_box(accept); }
     pub fn awaiting_input_dialog(&self) -> bool { self.host.awaiting_input_dialog() }
     pub fn answer_input_dialog(&mut self, text: &str) { self.host.answer_input_dialog(text); }
     pub fn host(&self) -> &EngineHost { &self.host }
+    pub fn set_client_size(&mut self, width: u32, height: u32) { self.host.set_client_size(width, height); }
     pub fn debug_state(&self) -> (String, String) {
         (self.vm.frame_probe_summary(), self.host.frame_probe_summary())
     }
@@ -510,6 +515,7 @@ impl GameSession {
         self.renderer.resize(winit::dpi::PhysicalSize::new(width, height));
     }
     pub fn persist_and_quit(&mut self) -> bool {
+        self.host.flush_export_files();
         self.vm.persist_system_state(self.host.as_mut())
     }
 }

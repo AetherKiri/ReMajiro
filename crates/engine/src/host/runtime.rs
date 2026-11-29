@@ -56,6 +56,21 @@ impl EngineHost {
             String::from_utf8_lossy(key_str)
         );
     }
+    pub fn apply_environment_config(&mut self, environment: &HashMap<String, Vec<u8>>) {
+        for (field, key) in [
+            ("ISTALKMALE", b"talkmale".as_slice()),
+            ("ISTALKFEMALE", b"talkfemale".as_slice()),
+            ("ISVOICECONTINUE", b"voicecontinue".as_slice()),
+            ("ISVOICEPANNING", b"voicepanning".as_slice()),
+        ] {
+            if let Some(value) = environment.get(field)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|text| text.parse().ok())
+            {
+                self.config_values.entry(key.to_vec()).or_insert(value);
+            }
+        }
+    }
     pub(super) fn config_load_impl(&mut self, name: &[u8], default: i32) -> i32 {
         let name = name.split(|&b| b == 0).next().unwrap_or_default();
         self.config_values.get(&name.to_ascii_lowercase()).copied().unwrap_or(default)

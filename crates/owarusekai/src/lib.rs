@@ -427,6 +427,9 @@ impl ApplicationHandler for App {
                 match outcome.flow {
                     Flow::Poll => ControlFlow::Poll,
                     Flow::Wait => ControlFlow::Wait,
+                    Flow::AnimationFrame => ControlFlow::WaitUntil(
+                        std::time::Instant::now() + std::time::Duration::from_micros(16_667),
+                    ),
                     Flow::WaitUntilMicros(micros) => {
                         ControlFlow::WaitUntil(
                             std::time::Instant::now()

@@ -104,6 +104,10 @@ pub unsafe extern "C" fn mj_tick(game: &mut EmbeddedGame, err: *mut c_char, cap:
     )
 }
 #[no_mangle]
+pub extern "C" fn mj_set_client_size(game: &mut EmbeddedGame, width: u32, height: u32) {
+    game.session.set_client_size(width, height);
+}
+#[no_mangle]
 pub unsafe extern "C" fn mj_frame(
     game: &EmbeddedGame,
     width: &mut u32,
@@ -165,6 +169,22 @@ pub unsafe extern "C" fn mj_take_request(
         }
     }))
     .unwrap_or(false)
+}
+#[no_mangle]
+pub unsafe extern "C" fn mj_answer_export(
+    game: &mut EmbeddedGame,
+    path: *const c_char,
+    err: *mut c_char,
+    cap: usize,
+) -> bool {
+    guarded(
+        || {
+            game.answer_export(string(path)?);
+            Ok(())
+        },
+        err,
+        cap,
+    )
 }
 #[no_mangle]
 pub unsafe extern "C" fn mj_answer_message(

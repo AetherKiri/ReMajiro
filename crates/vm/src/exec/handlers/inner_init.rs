@@ -7,7 +7,7 @@ pub(super) const HASHES: &[u32] = &[
     0x0C93FCB4, 0x111BD910, 0x265E07D7, 0x42F6FDDF, 0x4662E95D, 0x52819912, 0x57EFA275,
     0x57F6310D, 0x6DE6CDFC, 0x7BFFC5B1, 0x83D81F59, 0x8D84B83F, 0x90816C6E, 0xA62AA5EB,
     0xB84C9953, 0xC21F8B49, 0xCF2B1E50, 0xDA675785, 0xDCC706EF, 0xE119D5BA, 0xE186D19A,
-    0xF3679C34, 0xF80BC9B6, 0xF94B3586, 0xFF75CD29, 0xFF7C52E6,
+    0xF3679C34, 0xF80BC9B6, 0xF94B3586, 0xEDCA8992, 0xFF75CD29, 0xFF7C52E6,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_init<H: Host>(
@@ -188,6 +188,12 @@ impl crate::exec::Vm {
                 let handle = InnerArgs::new(args, count).int_or(0, 0) as u32;
                 let exists = host.sprite_exists(handle);
                 self.stack.push(Value::int(if exists { 1 } else { 0 }));
+                Some(InnerOutcome::Normal)
+            }
+            0xEDCA8992 => {
+                let args = InnerArgs::new(args, count);
+                host.finish_sprite_alpha(args.int_or(0, 0) as u32, args.int_or(1, 0));
+                self.stack.push(Value::int(0));
                 Some(InnerOutcome::Normal)
             }
             0xFF7C52E6 => {

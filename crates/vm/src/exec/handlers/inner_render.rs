@@ -3,7 +3,7 @@ use crate::host::Host;
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
-    0x4AFC5C07, 0xE5E4E2FF,
+    0x4AFC5C07, 0xE5E4E2FF, 0x6938EF0C,
     0x7A7B6ED4, 0x5E4E3063, 0x5EB974F7, 0x102B6437, 0xF6A05538, 0xEF4581DC, 0xC2C3C4F4,
     0xCD71FE7A, 0x7B0E970D, 0x4AB0CAEF, 0x2399D761, 0x58B31737, 0xF8FD08F6, 0x65F2E980,
     0x4C310B4B, 0xC50DFD06, 0xDAD96289, 0x539B07BC, 0xCE94E6CA, 0x70612DB5, 0xD01BE374,
@@ -72,6 +72,12 @@ impl crate::exec::Vm {
             );
         }
         match hash {
+            0x6938EF0C => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                host.write_picture_cache(args.int_or(0, 0) as u32, args.cstr(1));
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x01B4517C => {
                 let sprite = arg_int_from_top(args, count, 0) as u32;
                 let keyframes = decode_float_keyframes(args, count);

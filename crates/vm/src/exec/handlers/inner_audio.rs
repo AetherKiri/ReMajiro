@@ -16,7 +16,7 @@ pub(super) const HASHES: &[u32] = &[
     0x801D7AF9, 0x838DE99B, 0x884949E0, 0x8AD70056, 0x5BF8F175, 0x5C4020E6, 0xE712FEC1,
     0xE0AA2F52, 0xF03A9A01, 0xF7824B92, 0xC9B362D0, 0xD011FF32, 0xC0C15D7C, 0xDE1E2ED0,
     0xE9E5564D, 0xDF91CFC5, 0xE7B90DF5, 0xED84E320, 0xA589DBD1, 0xB268F04F, 0xF86FC950,
-    0x95E3A441, 0x925B75D2, 0x77527EF5,
+    0x95E3A441, 0x925B75D2, 0x77527EF5, 0x649CFC79,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_audio<H: Host>(
@@ -641,6 +641,11 @@ impl crate::exec::Vm {
                     .map(|ch| host.sound_get_filename(ch))
                     .unwrap_or_default();
                 self.stack.push(Value::string(name));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x649CFC79 => {
+                let found = host.voice_file_exists(top_str(args, count, 0));
+                self.stack.push(Value::int(i32::from(found)));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x45AD5F4D => {

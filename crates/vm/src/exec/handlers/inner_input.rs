@@ -4,11 +4,12 @@ use crate::host::{FrameInputCallbacks, Hotspot};
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
-    0x7F01F772,
+    0x05B1A6E8, 0xD5999D46, 0xD34E9B28, 0x7F01F772, 0xDECB9C75, 0xC46925CF,
+    0xC47DBE4B, 0xBC6402C9, 0xA90F0E05, 0xF66CD6EA,
     0x008ACBC0, 0x1204D7E8, 0xF63CB36C, 0xD6C3BBAC, 0x171AEE22, 0x2075C300, 0x892E9B20,
     0xB7E3E81C, 0x3670B283, 0x3C84073C, 0x72DB7ABF, 0x929A367D, 0xD4590BD3, 0xEFD49BC9,
     0x3A3BFB29, 0xA7C6E918, 0xD538F7B5, 0xF8D18340, 0xA909A32A, 0xAF6571AB, 0x18423EAA,
-    0x6F5689E4, 0x78A31C03, 0xA79731A2, 0xD14A4D9C,
+    0x50846AD3, 0x163C0878, 0xD215E29A, 0xAD0F8767, 0x6F5689E4, 0x78A31C03, 0xA79731A2, 0xD14A4D9C,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_input<H: Host>(
@@ -20,6 +21,39 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0xC47DBE4B | 0xBC6402C9 | 0xA90F0E05 | 0xF66CD6EA => {
+                let value = match hash {
+                    0xC47DBE4B => Value::string(host.clipboard_read()),
+                    0xBC6402C9 => {
+                        host.clipboard_write(top_str(args, count, 0));
+                        Value::int(0)
+                    }
+                    0xA90F0E05 => Value::int(host.clipboard_changes()),
+                    _ => Value::int(host.system_locale()),
+                };
+                self.stack.push(value);
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xDECB9C75 | 0xC46925CF => {
+                if hash == 0xDECB9C75 {
+                    host.change_cursor(top_str(args, count, 0));
+                } else {
+                    host.focus_window();
+                }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x05B1A6E8 | 0xD5999D46 => {
+                let enable = hash == 0x05B1A6E8;
+                let previous = host.set_keyboard_enabled(enable);
+                self.stack.push(Value::int(i32::from(!enable && previous)));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xD34E9B28 => {
+                let key = top_int(args, count, 0).unwrap_or(0).clamp(0, 127) as u8;
+                self.stack.push(Value::int(host.async_key_state(key)));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x7F01F772 => {
                 let args = super::helpers::InnerArgs::new(args,count);
                 let Some(answer) = host.dialog_input(args.bytes_or_empty(0),args.bytes_or_empty(1)) else {
@@ -260,8 +294,25 @@ impl crate::exec::Vm {
                 if let Some(event) = host
                     .hotspot_process(self.active_function_id, self.frames.len())
                 {
-                    self.pending_hotspot_callback = Some(event);
+                    self.pending_hotspot_callbacks.push(event);
                 }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            // All five native dispatchers return zero for middle-button registration.
+            // Middle-button input itself still reaches the scheduler's ordinary key latches.
+            0x50846AD3 => {
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x163C0878 | 0xD215E29A => {
+                let callbacks = std::array::from_fn(|n| top_int(args, count, n).unwrap_or(0) as u32);
+                host.set_capture_button(hash == 0xD215E29A, callbacks);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xAD0F8767 => {
+                self.pending_hotspot_callbacks.extend(host.poll_mouse_capture());
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

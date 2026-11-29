@@ -262,7 +262,7 @@ pub struct Vm {
     pub(crate) pending_load: Option<formats::save::SavFile>,
     pub(crate) quit_requested: bool,
     pub(crate) save_description: [u8; 128],
-    pub(crate) pending_hotspot_callback: Option<HotspotEvent>,
+    pub(crate) pending_hotspot_callbacks: Vec<HotspotEvent>,
     pub(crate) pending_inner_host_bridges: Vec<(u32, Vec<Value>, bool)>,
     pub(crate) input_suppressed: bool,
     pub(crate) native_mode_bits: u8,
@@ -589,7 +589,7 @@ impl Vm {
             pending_load: None,
             quit_requested: false,
             save_description: [0; 128],
-            pending_hotspot_callback: None,
+            pending_hotspot_callbacks: Vec::new(),
             pending_inner_host_bridges: Vec::new(),
             input_suppressed: false,
             native_mode_bits: 0,
@@ -629,7 +629,7 @@ impl Vm {
         self.pending_load = None;
         self.quit_requested = false;
         self.save_description.fill(0);
-        self.pending_hotspot_callback = None;
+        self.pending_hotspot_callbacks.clear();
         self.pending_inner_host_bridges.clear();
         self.input_suppressed = false;
         self.native_mode_bits = 0;

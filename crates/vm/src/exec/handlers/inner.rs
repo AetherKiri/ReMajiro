@@ -57,7 +57,9 @@ impl crate::exec::Vm {
                 self.stack.push(ret);
             }
         }
-        self.schedule_pending_hotspot_callback()?;
+        for event in std::mem::take(&mut self.pending_hotspot_callbacks) {
+            self.schedule_hotspot_callback(event)?;
+        }
         self.schedule_pending_inner_host_bridges()?;
         Ok(step_result)
     }
@@ -76,10 +78,7 @@ impl crate::exec::Vm {
         }
         Ok(())
     }
-    fn schedule_pending_hotspot_callback(&mut self) -> Result<(), VmError> {
-        let Some(event) = self.pending_hotspot_callback.take() else {
-            return Ok(());
-        };
+    fn schedule_hotspot_callback(&mut self, event: crate::host::HotspotEvent) -> Result<(), VmError> {
         if event.callback_hash == 0 {
             return Ok(());
         }

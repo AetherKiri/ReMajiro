@@ -5,7 +5,7 @@ use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
     0x89018DD1, 0x3A3CA0F1, 0x490D6B50, 0x3474D65B, 0x78A6A112, 0x168EFCB7, 0x65075141,
     0xA549E852, 0x4C99B0EA, 0x9143DC9E, 0xE91B0504, 0x89CE8C53, 0x3378635D, 0x7C3B36C5,
-    0x1BB47604, 0x44B5C4ED, 0xF8004993, 0x163C0878,
+    0x1BB47604, 0x44B5C4ED, 0xF8004993, 0x8F874E29, 0x3CBA6309,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_save<H: Host>(
@@ -18,6 +18,23 @@ impl crate::exec::Vm {
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         let args = InnerArgs::new(args, count);
         match hash {
+            0x8F874E29 | 0x3CBA6309 => {
+                let ok = if hash == 0x8F874E29 {
+                    host.save_write_external(self.pending_save_snapshot.as_ref())
+                } else {
+                    host.save_read_external().map(|result| {
+                        if let Some(save) = result {
+                            self.queue_save_restore(save);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                };
+                let Some(ok) = ok else { return Some(Ok(InnerOutcome::Waiting)) };
+                self.stack.push(Value::int(if ok { 0 } else { -1 }));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x89018DD1 => {
                 let slot = args.int_or(0, 0);
                 let ok = if let Some(save) = self.pending_save_snapshot.as_ref() {
@@ -183,15 +200,6 @@ impl crate::exec::Vm {
                         }
                     }
                 }
-                self.stack.push(Value::int(0));
-                Some(Ok(InnerOutcome::Normal))
-            }
-            0x163C0878 => {
-                let params: Vec<i32> = (0..args.len())
-                    .filter_map(|n| args.int(n))
-                    .collect();
-                host.save_sysconfig(&params);
-                eprintln!("[SAVE] sysconfig {} params {:?}", params.len(), params);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

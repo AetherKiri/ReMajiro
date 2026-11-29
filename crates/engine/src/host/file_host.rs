@@ -95,7 +95,52 @@ impl EngineHost {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn file_write_open_impl(&mut self, suggestion: &[u8]) -> Option<u32> {
+        let raw = suggestion.split(|&b| b == 0).next().unwrap_or_default();
+        let suggested = self.text_renderer.encoding.decode(raw).0.into_owned();
+        let Some(path) = self.choose_file("majiro_export_text", suggested)? else { return Some(0) };
+        let Some(parent) = path.parent() else { return Some(0) };
+        match tempfile::NamedTempFile::new_in(parent) {
+            Ok(draft) => {
+                let handle = self.alloc_handle();
+                self.export_files.insert(handle, (path, draft));
+                Some(handle)
+            }
+            Err(err) => { eprintln!("[FILE] open export failed: {err}"); Some(0) }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn file_puts_impl(&mut self, handle: u32, text: &[u8]) {
+        use std::io::Write;
+        let Some((_, draft)) = self.export_files.get_mut(&handle) else { return };
+        let mut line = Vec::with_capacity(text.len() + 2);
+        for &byte in text {
+            if byte == b'\n' { line.push(b'\r'); }
+            line.push(byte);
+        }
+        line.extend_from_slice(b"\r\n");
+        if let Err(e) = draft.write_all(&line) {
+            self.export_files.remove(&handle);
+            eprintln!("[FILE] export write failed: {e}");
+        }
+    }
+
+    pub fn flush_export_files(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        for handle in self.export_files.keys().copied().collect::<Vec<_>>() {
+            self.file_close_impl(handle);
+        }
+    }
     pub(super) fn file_close_impl(&mut self, handle: u32) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, draft)) = self.export_files.remove(&handle) {
+            if let Err(err) = draft.as_file().sync_all().and_then(|_| draft.persist(path).map_err(|e| e.error)) {
+                eprintln!("[FILE] export commit failed: {err}");
+            }
+            return;
+        }
         if self.text_files.remove(&handle).is_some() {
             eprintln!("[FILE] closed handle {}", handle);
         }

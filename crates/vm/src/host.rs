@@ -524,6 +524,8 @@ pub trait Host {
     fn open_http(&mut self, suffix: &[u8]) {
         eprintln!("[SYS] open_http {:?}", String::from_utf8_lossy(suffix));
     }
+    fn set_keyboard_enabled(&mut self, _enabled: bool) -> bool { true }
+    fn async_key_state(&mut self, _virtual_key: u8) -> i32 { 0 }
     fn key_modifier_mask(&mut self) -> u32 {
         0
     }
@@ -600,9 +602,12 @@ pub trait Host {
     fn drag_init(&mut self, a0: i32, a1: i32, a2: i32) {
         eprintln!("[DRAG] init ({},{},{})", a0, a1, a2);
     }
+    fn load_font(&mut self, _name: &[u8]) {}
     fn drag_end(&mut self) {
         eprintln!("[DRAG] end");
     }
+    fn set_capture_button(&mut self, _right: bool, _callbacks: [u32; 7]) {}
+    fn poll_mouse_capture(&mut self) -> Vec<HotspotEvent> { Vec::new() }
     fn scene_transition(&mut self, target: &str) {
         eprintln!("[SCENE] transition → {:?}", target);
     }
@@ -612,6 +617,14 @@ pub trait Host {
     fn script_reset(&mut self, _context_id: u32, _frame_depth: usize) {
         eprintln!("[SCENE] script_reset");
     }
+    fn change_cursor(&mut self, _name: &[u8]) {}
+    fn voice_file_exists(&mut self, name: &[u8]) -> bool { self.voice_check_file(name) != 0 }
+    fn focus_window(&mut self) {}
+    fn write_picture_cache(&mut self, _page: u32, _name: &[u8]) {}
+    fn clipboard_read(&mut self) -> Vec<u8> { vec![0] }
+    fn clipboard_write(&mut self, _text: &[u8]) {}
+    fn clipboard_changes(&mut self) -> i32 { 0 }
+    fn system_locale(&mut self) -> i32 { 0 }
     fn cursor_show_or_hide(&mut self, show: bool) -> bool {
         eprintln!("[CURSOR] {}", if show { "show" } else { "hide" });
         true
@@ -977,6 +990,7 @@ pub trait Host {
     fn set_render_mode(&mut self, w: i32, h: i32, scale_x: i32, scale_y: i32) {
         eprintln!("[GFX] set_render_mode {}x{} scale=({},{})", w, h, scale_x, scale_y);
     }
+    fn client_size(&mut self) -> (i32, i32) { (self.get_render_width(), self.get_render_height()) }
     fn get_render_width(&mut self) -> i32 {
         1024
     }
@@ -1148,6 +1162,12 @@ pub trait Host {
         eprintln!("[SAVE] read slot={} (trace: miss)", slot);
         None
     }
+    fn save_write_external(&mut self, _save: Option<&formats::save::SavFile>) -> Option<bool> {
+        Some(false)
+    }
+    fn save_read_external(&mut self) -> Option<Option<formats::save::SavFile>> {
+        Some(None)
+    }
     fn save_read_system(&mut self) -> Option<formats::save::MssFile> {
         eprintln!("[SAVE] read system state (trace: miss)");
         None
@@ -1259,6 +1279,8 @@ pub trait Host {
         eprintln!("[FILE] exists {:?} → false (trace)", String::from_utf8_lossy(name));
         false
     }
+    fn file_write_open(&mut self, _suggestion: &[u8]) -> Option<u32> { Some(0) }
+    fn file_puts(&mut self, _handle: u32, _text: &[u8]) {}
     fn file_open(&mut self, name: &[u8]) -> u32 {
         eprintln!("[FILE] open {:?} (trace: not found)", String::from_utf8_lossy(name));
         0
@@ -1295,6 +1317,7 @@ pub trait Host {
     fn sprite_exists(&mut self, _handle: u32) -> bool {
         false
     }
+    fn finish_sprite_alpha(&mut self, _sprite: u32, _transparency: i32) {}
     fn sprite_alfa_set(&mut self, _sprite: u32, _alpha: i32, _animate: i32) {}
     fn sprite_alfa_define(&mut self, _sprite: u32, _keyframes: &[(i32, i32)]) {}
     fn sprite_animate_define(&mut self, _sprite: u32, _keyframes: &[(i32, i32)]) {}

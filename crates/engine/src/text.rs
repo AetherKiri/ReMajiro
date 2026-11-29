@@ -122,6 +122,7 @@ impl FontStyle {
 #[derive(Clone, Copy)]
 struct PendingGlyph {
     ch: char,
+    font: Option<usize>,
     native_code: Option<u16>,
     x: i32,
     y: i32,
@@ -254,6 +255,7 @@ pub type TextTraceState = (
 pub struct TextRenderer {
     pub(crate) encoding: &'static encoding_rs::Encoding,
     fonts: Vec<Font>,
+    registered_faces: HashMap<String, usize>,
     font_cache: Option<formats::font_cache::FontCache>,
     font_source: Option<PathBuf>,
     dialogue: DialogueState,
@@ -357,6 +359,7 @@ impl TextRenderer {
         Self {
             encoding: encoding_rs::SHIFT_JIS,
             fonts,
+            registered_faces: HashMap::new(),
             font_cache: None,
             font_source,
             dialogue: DialogueState::default(),
@@ -369,6 +372,31 @@ impl TextRenderer {
             font_anti: crate::diag::env_knob_bool("OSTB_FONT_ANTI", true),
             glyph_cache: HashMap::new(),
         }
+    }
+    pub fn register_font(&mut self, bytes: &[u8]) -> bool {
+        use ttf_parser::{name_id, Face};
+        let mut loaded = false;
+        for collection_index in 0..ttf_parser::fonts_in_collection(bytes).unwrap_or(1) {
+            let Ok(face) = Face::parse(bytes, collection_index) else { break };
+            let names: Vec<String> = face.names().into_iter()
+                .filter(|n| matches!(n.name_id, name_id::FAMILY | name_id::FULL_NAME | name_id::TYPOGRAPHIC_FAMILY))
+                .filter_map(|n| n.to_string())
+                .map(|name| name.to_ascii_lowercase())
+                .collect();
+            if names.is_empty() { continue; }
+            if names.iter().all(|n| self.registered_faces.contains_key(n)) {
+                loaded = true;
+                continue;
+            }
+            let settings = FontSettings { collection_index, ..FontSettings::default() };
+            if let Ok(font) = Font::from_bytes(bytes, settings) {
+                let index = self.fonts.len();
+                self.fonts.push(font);
+                for name in names { self.registered_faces.entry(name).or_insert(index); }
+                loaded = true;
+            }
+        }
+        loaded
     }
     pub fn fontout_stack(&mut self, context: u32, push: bool) {
         if push {
@@ -556,6 +584,7 @@ impl TextRenderer {
                 .pending
                 .push(PendingGlyph {
                     ch,
+                    font: self.font_index(ch, &style),
                     native_code: self.native_code(ch, &style),
                     x: self.dialogue.x,
                     y: self.dialogue.y,
@@ -591,7 +620,7 @@ impl TextRenderer {
             .and_then(|code| self.font_cache.as_ref()?.glyph(code)) {
             return width as i32;
         }
-        self.font_for(ch)
+        self.font_index(ch, style).map(|i| &self.fonts[i])
             .map(|font| {
                 (font.metrics(ch, style.size.max(1) as f32).advance_width
                     * style.horizontal_scale())
@@ -600,16 +629,14 @@ impl TextRenderer {
             .unwrap_or(style.size.max(1))
             .max(1)
     }
-    fn font_for(&self, ch: char) -> Option<&Font> {
-        self.fonts
-            .iter()
-            .find(|font| font.lookup_glyph_index(ch) != 0)
-            .or_else(|| self.fonts.first())
-    }
-    fn font_index(&self, ch: char) -> Option<usize> {
-        self.fonts
-            .iter()
-            .position(|font| font.lookup_glyph_index(ch) != 0)
+    fn font_index(&self, ch: char, style: &FontStyle) -> Option<usize> {
+        if !self.registered_faces.is_empty() {
+            let name = self.encoding.decode(c_bytes(&style.face)).0;
+            if let Some(&index) = self.registered_faces.get(&name.to_ascii_lowercase()) {
+                if self.fonts[index].lookup_glyph_index(ch) != 0 { return Some(index); }
+            }
+        }
+        self.fonts.iter().position(|font| font.lookup_glyph_index(ch) != 0)
             .or_else(|| (!self.fonts.is_empty()).then_some(0))
     }
     fn cached_raster(
@@ -816,7 +843,7 @@ impl TextRenderer {
         let mut layers = Vec::new();
         let mut bounds = None;
         for glyph in glyphs {
-            let font_index = self.font_index(glyph.ch)?;
+            let font_index = glyph.font?;
             let raster = self.cached_raster(font_index, glyph, scale_f);
             let gx = (glyph.x as f32 * scale_f).round() as i32 + raster.xmin;
             let baseline = ((glyph.y as f32 + glyph.size.ceil()) * scale_f).round()
@@ -900,7 +927,7 @@ impl TextRenderer {
         }
         let mut bounds = None;
         for glyph in glyphs {
-            let Some(font_index) = self.font_index(glyph.ch) else {
+            let Some(font_index) = glyph.font else {
                 continue;
             };
             let raster = self.cached_raster(font_index, glyph, 1.0);
@@ -1073,12 +1100,13 @@ impl TextRenderer {
         let mut advance_total = 0;
         let mut glyphs = Vec::new();
         for ch in text.chars() {
-            let Some(font_index) = self.font_index(ch) else {
+            let Some(font_index) = self.font_index(ch, &state.style) else {
                 continue;
             };
             let advance = self.measure_advance(ch, &state.style);
             let pending = PendingGlyph {
                 ch,
+                font: Some(font_index),
                 native_code: self.native_code(ch, &state.style),
                 x: x + advance_total,
                 y,

@@ -1,6 +1,48 @@
 use crate::crypto::CRC32_TABLE;
 use std::fmt;
 pub const MAJIRO_IMAGE_MAGIC: u32 = 0x9A92_5A98;
+/// Emits a native TC00 true-color page. The three-byte BGR runs omit alpha.
+pub fn encode_rct(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || width > 16384 || height > 16384 { return None; }
+    let count = (width as usize).checked_mul(height as usize)?;
+    if rgba.len() != count.checked_mul(4)? { return None; }
+    let mut data = Vec::with_capacity(24 + count * 3);
+    data.extend(MAJIRO_IMAGE_MAGIC.to_le_bytes());
+    data.extend(b"TC00");
+    data.extend(width.to_le_bytes());
+    data.extend(height.to_le_bytes());
+    data.extend(0u32.to_le_bytes());
+    data.extend([rgba[2], rgba[1], rgba[0]]);
+    for run in rgba[4..].chunks(4 * (u16::MAX as usize + 128)) {
+        let pixels = run.len() / 4;
+        if pixels < 128 {
+            data.push((pixels - 1) as u8);
+        } else {
+            data.push(0x7f);
+            data.extend(((pixels - 128) as u16).to_le_bytes());
+        }
+        for pixel in run.chunks_exact(4) {
+            data.extend([pixel[2], pixel[1], pixel[0]]);
+        }
+    }
+    let length = u32::try_from(data.len() - 20).ok()?;
+    data[16..20].copy_from_slice(&length.to_le_bytes());
+    Some(data)
+}
+#[cfg(test)]
+mod rct_export_tests {
+    use super::*;
+
+    #[test]
+    fn saved_picture_cache_round_trips_literal_boundaries() {
+        for (width, height) in [(1, 1), (128, 1), (129, 1), (1024, 65)] {
+            let pixels: Vec<u8> = (0..width * height).flat_map(|p| [p as u8, (p >> 8) as u8, 67, 255]).collect();
+            let encoded = encode_rct(width, height, &pixels).unwrap();
+            let read = parse_majiro_image(&encoded).unwrap();
+            assert_eq!((read.width, read.height, read.pixels), (width, height, pixels));
+        }
+    }
+}
 #[derive(Debug, Clone)]
 pub struct MajiroImage {
     pub width: u32,

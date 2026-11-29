@@ -6,7 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use vm::host::Input;
+use vm::host::{Host, Input};
 
 mod ffi;
 mod media;
@@ -84,8 +84,10 @@ impl EmbeddedGame {
         }
         host.forward_message_boxes();
         host.set_text_encoding(encoding)?;
+        host.change_cursor(b"cursor.cur");
         prepare_savedata(root, bank)?;
         host.set_save_dir(bank);
+        host.apply_environment_config(&install.environment);
         if let Some(name) = install.environment.get("FC_NAME") {
             let integer = |k: &str| {
                 install
@@ -123,6 +125,9 @@ impl EmbeddedGame {
         {
             return;
         }
+        // Script delays and animation timestamps are sampled at the beginning of the tick.
+        // Rendering and readback consume part of this interval on the host display clock.
+        let started = Instant::now();
         let state = self.session.on_frame();
         if state.present_submitted {
             self.session.draw();
@@ -153,7 +158,10 @@ impl EmbeddedGame {
         self.wake = match state.flow {
             Flow::Poll => Some(Instant::now()),
             Flow::Wait => None,
-            Flow::WaitUntilMicros(delay) => Some(Instant::now() + Duration::from_micros(delay)),
+            Flow::WaitUntilMicros(delay) => Some(started + Duration::from_micros(delay)),
+            // Aether already drives us on its display clock. A second 60 Hz deadline
+            // rounds up on jittery refreshes, cutting smooth animation to 30 Hz.
+            Flow::AnimationFrame => Some(started),
         };
     }
     pub fn read(&self, pixels: &mut [u8]) -> Result<(), String> {
@@ -190,6 +198,12 @@ impl EmbeddedGame {
                 serde_json::json!({"style": style, "title": self.title, "message": message});
             return Some(("majiro_message", payload.to_string()));
         }
+        if let Some(dialog) = self.session.take_file_dialog() {
+            return Some(dialog);
+        }
+        if let Some(cursor) = self.session.take_cursor_request() {
+            return Some(cursor);
+        }
         let (message, initial) = self.session.take_input_dialog()?;
         Some((
             "text_input",
@@ -200,6 +214,12 @@ impl EmbeddedGame {
                 initial
             ),
         ))
+    }
+    pub fn answer_export(&mut self, value: &str) {
+        let path = Path::new(value);
+        self.session
+            .answer_export(path.is_absolute().then(|| path.to_owned()));
+        self.wake = Some(Instant::now());
     }
     pub fn answer_message_box(&mut self, accepted: bool) {
         self.session.answer_message_box(accepted);

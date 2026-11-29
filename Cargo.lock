@@ -685,7 +685,9 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
+ "ttf-parser",
  "vm",
  "web-time",
  "wgpu",
@@ -1911,8 +1913,11 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 name = "platform-desktop"
 version = "0.1.0"
 dependencies = [
+ "core-foundation-sys",
  "engine",
  "libc",
+ "objc2-app-kit",
+ "objc2-foundation 0.2.2",
  "rodio",
  "windows 0.62.2",
  "windows-sys 0.61.2",

@@ -63,6 +63,35 @@ impl Host for EngineHost {
     fn save_read_slot(&mut self, slot: i64) -> Option<formats::save::SavFile> {
         self.save_read_slot_impl(slot)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_write_external(&mut self, save: Option<&formats::save::SavFile>) -> Option<bool> {
+        let title = self.description_text(&self.save_description);
+        let title = title.split('㊥').next().unwrap_or_default();
+        let clock = self.local_time().unwrap_or_default();
+        let parts: Vec<_> = clock.split(['/', ' ', ':']).collect();
+        let suggested = match parts.as_slice() {
+            [year, month, day, hour, minute, ..] => {
+                let year = year.get(year.len().saturating_sub(2)..).unwrap_or(year);
+                format!("{title}（{year}年{month}月{day}日 {hour}時{minute}分）.sav")
+            }
+            _ => format!("{title}.sav"),
+        };
+        let Some(path) = self.choose_file("majiro_external_save", suggested)? else { return Some(false) };
+        self.save_last_command_active = true;
+        let Some(save) = save else { return Some(false) };
+        let written = self.serialize_save(save).map_err(|e| e.to_string())
+            .and_then(|bytes| crate::storage::write_atomic(&path, &bytes));
+        if let Err(error) = &written { eprintln!("[SAVE] external save failed: {error}"); }
+        Some(written.is_ok())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_read_external(&mut self) -> Option<Option<formats::save::SavFile>> {
+        let Some(path) = self.choose_file("majiro_external_load", String::new())? else { return Some(None) };
+        self.save_last_command_active = true;
+        let loaded = std::fs::read(&path).ok()
+            .and_then(|bytes| self.deserialize_save(&path.to_string_lossy(), &bytes));
+        Some(loaded)
+    }
     fn save_read_system(&mut self) -> Option<formats::save::MssFile> {
         self.save_read_system_impl()
     }
@@ -1038,6 +1067,9 @@ impl Host for EngineHost {
     fn get_render_width(&mut self) -> i32 {
         self.internal_w as i32
     }
+    fn client_size(&mut self) -> (i32, i32) {
+        (self.client_size.0.min(i32::MAX as u32) as i32, self.client_size.1.min(i32::MAX as u32) as i32)
+    }
     fn get_render_height(&mut self) -> i32 {
         self.internal_h as i32
     }
@@ -1173,6 +1205,23 @@ impl Host for EngineHost {
     fn warp_cursor(&mut self, x: i32, y: i32) {
         self.warp_cursor_impl(x, y)
     }
+    fn set_keyboard_enabled(&mut self, enabled: bool) -> bool {
+        let previous = std::mem::replace(&mut self.keyboard_enabled, enabled);
+        if enabled {
+            self.key_live_held.fill(false);
+            self.key_live_pressed_ms.fill(0);
+            self.key_snapshot_held.fill(false);
+            self.key_snapshot_pressed_ms.fill(0);
+            self.last_key_down = 0;
+        }
+        previous
+    }
+    fn async_key_state(&mut self, key: u8) -> i32 {
+        let state = &mut self.physical_keys[usize::from(key.min(127))];
+        let result = (if (*state & 2) != 0 { -32768 } else { 0 }) | i32::from(*state & 1);
+        *state &= 2;
+        result
+    }
     fn key_modifier_mask(&mut self) -> u32 {
         self.key_modifier_mask_impl()
     }
@@ -1214,6 +1263,13 @@ impl Host for EngineHost {
     }
     fn voice_check_file(&mut self, name: &[u8]) -> i32 {
         self.audio.voice_check_file(&self.vfs, name) as i32
+    }
+    fn voice_file_exists(&mut self, raw: &[u8]) -> bool {
+        let raw = raw.split(|&b| b == 0).next().unwrap_or_default();
+        let name = self.text_renderer.encoding.decode(raw).0;
+        let file = name.rsplit(['/', '\\']).next().unwrap_or_default();
+        let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+        ["wav", "ogg"].iter().any(|ext| self.vfs.exists(&format!("{stem}.{ext}")))
     }
     fn voice_play(&mut self, channel: u8, name: &[u8], looped: bool) {
         let skip_active = self.effect_skip_active_impl();
@@ -1563,6 +1619,47 @@ impl Host for EngineHost {
     fn set_click_suppression_mask(&mut self, mask: i32) {
         self.set_click_suppression_mask_impl(mask)
     }
+    fn change_cursor(&mut self, raw: &[u8]) {
+        if self.vfs.find_path("movie/cursor.cur").is_none() { return; }
+        let raw = raw.split(|&b| b == 0).next().unwrap_or_default();
+        let name = self.text_renderer.encoding.decode(raw).0;
+        if let Some(path) = self.vfs.find_path(&format!("movie/{name}")) {
+            self.pending_cursor_image = Some(path);
+        }
+    }
+    fn focus_window(&mut self) { self.pending_window_focus = true; }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_picture_cache(&mut self, handle: u32, raw: &[u8]) {
+        let Some(page) = self.page_for_read(handle) else { return };
+        let Some(data) = formats::image::encode_rct(page.width, page.height, &page.pixels) else { return };
+        let name = self.text_renderer.encoding.decode(raw).0;
+        match self.vfs.write_picture(&name, &data) {
+            Ok(()) => self.page_source = PageSource::new(),
+            Err(error) => eprintln!("[GFX] picture cache write failed: {error}"),
+        }
+    }
+    fn clipboard_read(&mut self) -> Vec<u8> {
+        let text = crate::platform_services::desktop().map(|os| (os.clipboard_read)()).unwrap_or_default();
+        let mut bytes = self.text_renderer.encoding.encode(&text).0.into_owned();
+        bytes.truncate(2031);
+        bytes.push(0);
+        bytes
+    }
+    fn clipboard_write(&mut self, raw: &[u8]) {
+        if let Some(os) = crate::platform_services::desktop() {
+            let raw = raw.split(|&b| b == 0).next().unwrap_or_default();
+            (os.clipboard_write)(&self.text_renderer.encoding.decode(raw).0);
+        }
+    }
+    fn clipboard_changes(&mut self) -> i32 {
+        let Some(os) = crate::platform_services::desktop() else { return 0 };
+        let now = (os.clipboard_revision)();
+        let previous = std::mem::replace(&mut self.clipboard_revision, now);
+        now.saturating_sub(previous).clamp(0, i64::from(i32::MAX)) as i32
+    }
+    fn system_locale(&mut self) -> i32 {
+        crate::platform_services::desktop().map_or(0, |os| (os.system_locale)() as i32)
+    }
     fn cursor_show_or_hide(&mut self, show: bool) -> bool {
         self.cursor_show_or_hide_impl(show)
     }
@@ -1589,6 +1686,17 @@ impl Host for EngineHost {
         frame_depth: usize,
     ) -> Option<HotspotEvent> {
         self.hotspot_process_impl(context_id, frame_depth)
+    }
+    fn drag_init(&mut self, a0: i32, a1: i32, a2: i32) {
+        let interval = crate::platform_services::desktop().map_or(500, |os| (os.double_click_ms)());
+        self.mouse_capture.start([a0 as u32, a1 as u32, a2 as u32], interval);
+    }
+    fn drag_end(&mut self) { self.mouse_capture.active = false; }
+    fn set_capture_button(&mut self, right: bool, callbacks: [u32; 7]) {
+        self.mouse_capture.button_callbacks[right as usize] = callbacks;
+    }
+    fn poll_mouse_capture(&mut self) -> Vec<HotspotEvent> {
+        self.poll_mouse_capture_impl()
     }
     fn text_line(&mut self, site: &vm::TextSite, bytes: &[u8]) {
         self.text_line_impl(site, bytes)
@@ -1632,7 +1740,7 @@ impl Host for EngineHost {
         self.text_renderer.fontout_stack(context, push);
     }
     fn local_time(&mut self) -> Option<String> {
-        crate::platform_services::format_save_last_write_time(std::time::SystemTime::now())
+        crate::platform_services::format_save_last_write_time(crate::SystemTime::now())
     }
     fn change_archive(&mut self, filename: &[u8], register: bool) {
         let bytes = filename.split(|&v| v==0).next().unwrap_or_default();
@@ -1645,11 +1753,28 @@ impl Host for EngineHost {
         let axis = if horizontal { &self.sprite_xmodifies } else { &self.sprite_ymodifies };
         axis.get(&sprite).map(|a| a.current).unwrap_or(1.0)
     }
+    fn finish_sprite_alpha(&mut self, sprite: u32, transparency: i32) {
+        if let Some(animation) = self.sprites.get_mut(&sprite).and_then(|s| s.alpha_animation.as_mut()) {
+            animation.segment_index = -1;
+            animation.segment_duration_ms = 0;
+            animation.keyframes.clear();
+            animation.keyframes.push((transparency.clamp(0, 255) as u8, -1));
+            self.render_dirty = true;
+        }
+    }
     fn sprite_absolute_alpha(&mut self, sprite: u32, keys: &[(i32, i32)], period: i32) {
         self.sprite_alfa_define_impl(sprite, keys);
         if let Some(animation) = self.sprites.get_mut(&sprite).and_then(|s| s.alpha_animation.as_mut()) {
             let period = period.max(1);
             animation.started_ms = self.clock_timestamp_ms / period * period;
+        }
+    }
+    fn load_font(&mut self, name: &[u8]) {
+        let name = name.split(|&c| c == 0).next().unwrap_or_default();
+        let name = self.text_renderer.encoding.decode(name).0;
+        let path = self.vfs.find_path(&name).or_else(|| self.vfs.find_path(&format!("font/{name}")));
+        if let Some(bytes) = path.and_then(|p| std::fs::read(p).ok()) {
+            self.text_renderer.register_font(&bytes);
         }
     }
     fn set_font_cache(&mut self, face: &[u8], width: i32, height: i32) {
@@ -1704,6 +1829,12 @@ impl Host for EngineHost {
     fn file_exists(&mut self, name: &[u8]) -> bool {
         self.file_exists_impl(name)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_write_open(&mut self, suggestion: &[u8]) -> Option<u32> {
+        self.file_write_open_impl(suggestion)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_puts(&mut self, handle: u32, text: &[u8]) { self.file_puts_impl(handle, text); }
     fn file_open(&mut self, name: &[u8]) -> u32 {
         self.file_open_impl(name)
     }

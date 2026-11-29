@@ -477,7 +477,7 @@ impl Vm {
         self.next_function_id = 1;
         self.scene_transition_requested = false;
         self.scheduler_no_present = false;
-        self.pending_hotspot_callback = None;
+        self.pending_hotspot_callbacks.clear();
         self.pending_inner_host_bridges.clear();
         self.save_description = save.header.description;
         self.text.first_render = save.header.text_first_render != 0;

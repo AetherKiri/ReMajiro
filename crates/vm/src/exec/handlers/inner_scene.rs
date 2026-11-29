@@ -2,7 +2,7 @@ use crate::exec::VmError;
 use crate::host::Host;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
-    0x10DB0A43, 0xCD00D280, 0x9627DDC3, 0xEDEFB0E0, 0xEDEFB0B0, 0x718EF651,
+    0x10DB0A43, 0xCD00D280, 0x9627DDC3, 0xEDEFB0E0, 0xEDEFB0B0, 0x718EF651, 0x1E24E1B6,
 ];
 enum EntryResolution {
     MainOffset,
@@ -17,6 +17,9 @@ impl crate::exec::Vm {
         host: &mut H,
     ) -> Option<Result<InnerOutcome, VmError>> {
         match hash {
+            0x1E24E1B6 => {
+                Some(self.exec_function(count))
+            }
             0x10DB0A43 | 0xCD00D280 => {
                 Some(
                     self
@@ -81,6 +84,16 @@ impl crate::exec::Vm {
             }
             _ => None,
         }
+    }
+    fn exec_function(&mut self, count: usize) -> Result<InnerOutcome, VmError> {
+        let start = self.stack.len().checked_sub(count).ok_or(VmError::StackUnderflow)?;
+        let (target, args) = self.stack.as_slice()[start..].split_last().ok_or(VmError::StackUnderflow)?;
+        let hash = target.bits as u32;
+        let (script, entry) = self.resolve_entry_global(hash).ok_or(VmError::UnknownEntryHash {
+            hash, from_script: self.frames.last().map_or(0, |f| f.script_idx), ip: self.current_ip().unwrap_or(0),
+        })?;
+        self.reset_active_context_to_entry(script, entry, args.to_vec(), format!("exec_func@0x{entry:06X}"))?;
+        Ok(InnerOutcome::SelfManaged)
     }
     fn inner_scene_load<H: Host>(
         &mut self,

@@ -2,6 +2,7 @@ use crate::host::Host;
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0xD1921ED9, 0x63B8CB23,
     0x2539D212, 0x55232561, 0x6008BEBB, 0xD3C06820, 0xD6333B3C, 0xDCA7DA63, 0xE4E3B40D,
     0xE8A6A59F,
 ];
@@ -22,6 +23,21 @@ impl crate::exec::Vm {
                     "[FILE] exists {:?} → {}", String::from_utf8_lossy(name), exists
                 );
                 self.stack.push(Value::int(if exists { 1 } else { 0 }));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xD1921ED9 => {
+                let name = top_str(args, count, 0);
+                let Some(handle) = host.file_write_open(name) else {
+                    return Some(Ok(InnerOutcome::Waiting));
+                };
+                self.stack.push(Value::int(handle as i32));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x63B8CB23 => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                let handle = args.int_or(0, 0) as u32;
+                host.file_puts(handle, args.cstr(1));
+                self.stack.push(Value::int(handle as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
             0xE4E3B40D => {

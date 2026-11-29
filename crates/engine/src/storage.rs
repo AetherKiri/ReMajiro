@@ -20,6 +20,14 @@ impl FsStore {
         self.root.join(name)
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_atomic(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let parent = path.parent().ok_or("save path has no parent directory")?;
+    let mut draft = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    draft.write_all(data).and_then(|_| draft.as_file().sync_all()).map_err(|e| e.to_string())?;
+    draft.persist(path).map(|_| ()).map_err(|e| e.error.to_string())
+}
 impl SaveStore for FsStore {
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         match std::fs::read(self.path(name)) {
@@ -32,7 +40,10 @@ impl SaveStore for FsStore {
         if let Err(error) = std::fs::create_dir_all(&self.root) {
             return Err(format!("create {}: {}", self.root.display(), error));
         }
-        std::fs::write(self.path(name), data).map_err(|error| error.to_string())
+        #[cfg(not(target_arch = "wasm32"))]
+        { write_atomic(&self.path(name), data) }
+        #[cfg(target_arch = "wasm32")]
+        { std::fs::write(self.path(name), data).map_err(|e| e.to_string()) }
     }
     fn delete(&self, name: &str) {
         if let Err(error) = std::fs::remove_file(self.path(name)) {
@@ -42,12 +53,8 @@ impl SaveStore for FsStore {
         }
     }
     fn copy(&self, src: &str, dst: &str) -> Result<(), String> {
-        if let Err(error) = std::fs::create_dir_all(&self.root) {
-            return Err(format!("create {}: {}", self.root.display(), error));
-        }
-        std::fs::copy(self.path(src), self.path(dst))
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+        let bytes = std::fs::read(self.path(src)).map_err(|e| e.to_string())?;
+        self.write(dst, &bytes)
     }
     fn last_modified(&self, name: &str) -> Option<SystemTime> {
         let modified = std::fs::metadata(self.path(name))

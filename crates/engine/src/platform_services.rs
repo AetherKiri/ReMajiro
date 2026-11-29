@@ -5,6 +5,16 @@ type SaveTimeFormatFn = Box<dyn Fn(SystemTime) -> Option<String> + Send + Sync>;
 static MESSAGE_BOX: OnceLock<MessageBoxFn> = OnceLock::new();
 static SAVE_TIME_FORMAT: OnceLock<SaveTimeFormatFn> = OnceLock::new();
 static APP_NAME: OnceLock<String> = OnceLock::new();
+pub struct DesktopServices {
+    pub clipboard_revision: fn() -> i64,
+    pub clipboard_read: fn() -> String,
+    pub clipboard_write: fn(&str),
+    pub double_click_ms: fn() -> u32,
+    pub system_locale: fn() -> u32,
+}
+static DESKTOP: OnceLock<DesktopServices> = OnceLock::new();
+pub fn install_desktop(services: DesktopServices) { let _ = DESKTOP.set(services); }
+pub(crate) fn desktop() -> Option<&'static DesktopServices> { DESKTOP.get() }
 pub fn install_message_box(show: Box<dyn Fn(&str) + Send + Sync>) {
     install_message_choice(Box::new(move |_, message| { show(message); false }));
 }

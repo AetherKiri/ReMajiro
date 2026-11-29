@@ -3,10 +3,13 @@ use crate::host::Host;
 use crate::value::{Scope, Value};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x02026AC6, 0x067B44A4, 0x0692314A, 0x140C298E, 0x3D4B9052,
+    0xE5DCEF92, 0xC692BE76, 0xBFA74901, 0x1F9F3D5A, 0xB1681699, 0xF9D94E91,
+    0x86F0F608, 0xF6416E87,
     0xA2E45C9C, 0xEDB64309, 0x0D141855, 0xE218BA5F, 0x693D9729,
     0x67444F84, 0x1576CCEC, 0xD0F4B51A, 0xEDFD552C, 0x253982F4, 0x8DC0D2CD,
     0xB5551FDF, 0x4020C370, 0x65D3B77C,
-    0xFED7BFE9, 0xD389C2F, 0x8CD709F9,
+    0xFED7BFE9, 0x0D389C2F, 0x8CD709F9, 0x2BD1709D, 0x7E0B8320,
     0x4FAC462C, 0xF4BB403D, 0xE76F8A65, 0x42E41A6B, 0xA30A7D75,
     0xEADD9484, 0x80F94706, 0x86294BFE, 0x160176BE, 0x22C23FA2, 0x3513EE87,
     0x735C88F1, 0xF4F00701, 0xB75C3B5F, 0x9A661709, 0x45ACD4A7, 0x8FE5D6E7, 0x7D8B2C41,
@@ -33,6 +36,51 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x02026AC6 | 0x067B44A4 | 0x0692314A | 0x140C298E | 0x3D4B9052
+            | 0xE5DCEF92 | 0xC692BE76 | 0xBFA74901 | 0xB1681699 => {
+                let (key, default): (&[u8], i32) = match hash {
+                    0x02026AC6 => (b"TalkMale", 1),
+                    0x067B44A4 => (b"ReprotNoVoice", 0),
+                    0x0692314A => (b"Nanido", 1),
+                    0x140C298E => (b"GameSpeed", 1),
+                    0x3D4B9052 => (b"LogNoVoice", 1),
+                    0xE5DCEF92 => (b"VoiceContinue", 0),
+                    0xC692BE76 => (b"VoiceMusicDown", 0),
+                    0xBFA74901 => (b"VoiceMusicdownVol", 500),
+                    _ => (b"JoyUse", 0),
+                };
+                let value = host.config_load(key, default);
+                let value = match hash {
+                    0x0692314A => value.clamp(0, 4),
+                    0x140C298E => value.clamp(0, 3),
+                    _ => value,
+                };
+                self.stack.push(Value::int(value));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x1F9F3D5A => {
+                let channel = top_int(args).clamp(0, 29);
+                let value = if host.get_voice_enable_flag() {
+                    host.config_load(format!("VoiceSetupLvl{channel}").as_bytes(), 1000)
+                } else { 0 };
+                self.stack.push(Value::int(value));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xF9D94E91 => {
+                let value = top_int(args);
+                host.config_store(b"JoyUse", value);
+                self.stack.push(Value::int(value));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x86F0F608 => {
+                set_native_mode(self, host, 2);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xF6416E87 => {
+                self.stack.push(Value::int(i32::from(self.native_skip_mode)));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x806261CE => {
                 let scale = args
                     .get(count.min(args.len()).saturating_sub(1))
@@ -665,6 +713,11 @@ impl crate::exec::Vm {
             }
             0x8C283F7F => {
                 self.stack.push(Value::int(host.get_render_height()));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x2BD1709D | 0x7E0B8320 => {
+                let (width, height) = host.client_size();
+                self.stack.push(Value::int(if hash == 0x7E0B8320 { width } else { height }));
                 Some(Ok(InnerOutcome::Normal))
             }
             0xE06200C4 => {

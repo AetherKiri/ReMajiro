@@ -313,10 +313,16 @@ pub struct EngineHost {
     message_box: Option<(u32, String)>,
     waiting_message: bool,
     message_result: Option<bool>,
+    file_dialog: Option<(&'static str, String)>,
+    waiting_export: bool,
+    export_result: Option<Option<PathBuf>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    export_files: HashMap<u32, (PathBuf, tempfile::NamedTempFile)>,
     awaiting_dialog: bool,
     dialog_result: Option<Vec<u8>>,
     internal_w: u32,
     internal_h: u32,
+    client_size: (u32, u32),
     sav_layout: SavLayout,
     vfs: Arc<Vfs>,
     patch: Option<Arc<PatchBundle>>,
@@ -381,13 +387,19 @@ pub struct EngineHost {
     peak_quads: usize,
     text_files: HashMap<u32, TextFile>,
     mouse_pos: (i32, i32),
+    mouse_capture: mouse_capture::MouseCapture,
     logical_pointer_override: Option<(i32, i32)>,
     viewport_offset: (i32, i32),
     cursor_inside: bool,
     pending_cursor_warp: Option<(i32, i32)>,
+    pending_cursor_image: Option<PathBuf>,
+    pending_window_focus: bool,
+    clipboard_revision: i64,
     saved_mouse_pos_before_warp: Option<(i32, i32)>,
     cursor_visible: bool,
     cursor_visibility_dirty: bool,
+    keyboard_enabled: bool,
+    physical_keys: [u8; 128],
     key_live_held: [bool; 256],
     key_live_pressed_ms: [i32; 256],
     key_snapshot_held: [bool; 256],
@@ -477,7 +489,28 @@ impl EngineHost {
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.input_dialog.take() }
     pub fn forward_message_boxes(&mut self) { self.forward_message_boxes = true; }
     pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.message_box.take() }
-    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message }
+    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message || self.waiting_export }
+    pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.file_dialog.take() }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn choose_file(&mut self, operation: &'static str, suggested_name: String) -> Option<Option<PathBuf>> {
+        if let Some(path) = self.export_result.take() {
+            return Some(path);
+        }
+        if !self.forward_message_boxes {
+            return Some(None);
+        }
+        if !self.awaiting_input_dialog() {
+            self.file_dialog = Some((operation, suggested_name));
+            self.waiting_export = true;
+        }
+        None
+    }
+    pub fn answer_export(&mut self, path: Option<PathBuf>) {
+        if self.waiting_export {
+            self.export_result = Some(path);
+            self.waiting_export = false;
+        }
+    }
     pub fn answer_message_box(&mut self, accepted: bool) {
         if self.waiting_message {
             self.message_result = Some(accepted);
@@ -576,10 +609,16 @@ impl EngineHost {
             message_box: None,
             waiting_message: false,
             message_result: None,
+            file_dialog: None,
+            waiting_export: false,
+            export_result: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            export_files: HashMap::new(),
             awaiting_dialog: false,
             dialog_result: None,
             internal_w,
             internal_h,
+            client_size: (internal_w, internal_h),
             sav_layout,
             vfs,
             patch,
@@ -641,13 +680,19 @@ impl EngineHost {
             peak_quads: 0,
             text_files: HashMap::new(),
             mouse_pos: (0, 0),
+            mouse_capture: Default::default(),
             logical_pointer_override: None,
             viewport_offset: (0, 0),
             cursor_inside: false,
             pending_cursor_warp: None,
+            pending_cursor_image: None,
+            pending_window_focus: false,
+            clipboard_revision: crate::platform_services::desktop().map_or(0, |os| (os.clipboard_revision)()),
             saved_mouse_pos_before_warp: None,
             cursor_visible: true,
             cursor_visibility_dirty: false,
+            keyboard_enabled: true,
+            physical_keys: [0; 128],
             key_live_held: [false; 256],
             key_live_pressed_ms: [0; 256],
             key_snapshot_held: [false; 256],
@@ -709,11 +754,15 @@ impl EngineHost {
     }
     pub fn set_save_dir(&mut self, path: impl Into<PathBuf>) {
         let path = path.into();
+        self.vfs.set_picture_dir(&path.join("picture-cache"));
         self.cache_files = std::fs::read_dir(&path).into_iter().flatten().filter_map(Result::ok)
             .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("fcd"))
                 && p.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)).collect();
         self.cache_files.sort();
         self.set_save_store(Arc::new(FsStore::new(path)));
+    }
+    pub fn set_client_size(&mut self, width: u32, height: u32) {
+        if width != 0 && height != 0 { self.client_size = (width, height); }
     }
     pub fn set_save_store(&mut self, store: Arc<dyn SaveStore>) {
         self.storage = store;
@@ -2385,6 +2434,7 @@ mod clock;
 mod file_host;
 mod frame;
 mod input;
+mod mouse_capture;
 mod pages;
 mod runtime;
 mod save_host;
