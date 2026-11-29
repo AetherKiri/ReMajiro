@@ -23,6 +23,7 @@ pub struct EmbeddedGame {
     pub title: String,
     executable_name: String,
     embedded_entries: usize,
+    edition_font: bool,
     wake: Option<Instant>,
     paused: bool,
     requests: VecDeque<(&'static str, String)>,
@@ -67,6 +68,7 @@ impl EmbeddedGame {
         bank: &Path,
         font: Option<&Path>,
         encoding: &str,
+        read_font_archive: impl FnMut(&Path, &mut dyn FnMut(&[u8])),
     ) -> Result<Self, String> {
         if !Installation::probe(root) {
             return Err("Majiro scenario archive or start object is missing".into());
@@ -83,7 +85,12 @@ impl EmbeddedGame {
         platform_desktop::shell::install();
         platform_desktop::audio::install();
         platform_desktop::movie::install();
-        let mut host = EngineHost::with_profile(install.vfs, font, None, &profile)?;
+        let packaged = font.is_none().then(|| install.edition_font(encoding, read_font_archive)).flatten();
+        let edition_font = packaged.is_some();
+        let mut host = match packaged {
+            Some(face) => EngineHost::with_edition_font(install.vfs, face, &profile),
+            None => EngineHost::with_profile(install.vfs, font, None, &profile)?,
+        };
         host.enable_background_image_decode();
         if std::env::var_os("MAJIRO_RENDER_PROFILE").is_some() {
             host.enable_render_profiling();
@@ -122,6 +129,7 @@ impl EmbeddedGame {
             title,
             executable_name: install.executable_name,
             embedded_entries: install.embedded_entries,
+            edition_font,
             wake: Some(Instant::now()),
             paused: false,
             requests: VecDeque::new(),
@@ -199,7 +207,7 @@ impl EmbeddedGame {
         let (vm, host) = self.session.debug_state();
         let scene = self.session.host().provider_diagnostics();
         serde_json::json!({"engine":"majiro","width":self.width,"height":self.height,
-            "executable":self.executable_name,"embedded_entries":self.embedded_entries,
+            "executable":self.executable_name,"embedded_entries":self.embedded_entries,"edition_font":self.edition_font,
             "frame_serial":self.serial,"exited":self.exited,"input_dialog":self.session.awaiting_input_dialog(),
             "scene":scene,"vm":vm,"host":host}).to_string()
     }

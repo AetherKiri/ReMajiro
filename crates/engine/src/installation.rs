@@ -6,7 +6,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod edition_font;
+
+pub(crate) fn text_codec(name: &str) -> Option<&'static encoding_rs::Encoding> {
+    match name.to_ascii_uppercase().as_str() {
+        "" | "CP932" => Some(encoding_rs::SHIFT_JIS),
+        "CP949" => Some(encoding_rs::EUC_KR),
+        _ => encoding_rs::Encoding::for_label(name.as_bytes()),
+    }
+}
+
 pub struct Installation {
+    executable_path: Option<PathBuf>,
     pub executable_name: String,
     pub embedded_entries: usize,
     pub vfs: Vfs,
@@ -32,7 +43,7 @@ impl Installation {
 
     pub fn title(&self, encoding: &str) -> String {
         let encoding =
-            encoding_rs::Encoding::for_label(encoding.as_bytes()).unwrap_or(encoding_rs::SHIFT_JIS);
+            text_codec(encoding).unwrap_or(encoding_rs::SHIFT_JIS);
         self.environment
             .get("TITLEBAR")
             .map(|s| encoding.decode(s).0.replace('|', " "))
@@ -73,6 +84,7 @@ impl Installation {
         }
         let mut layout = SavLayout::OWARUSEKAI;
         let mut executable_name = String::new();
+        let mut executable_path = None;
         let mut embedded_entries = 0;
         let mut dialogs = HashMap::new();
         let mut config = "majiro.env".to_owned();
@@ -97,6 +109,7 @@ impl Installation {
                 layout = version;
                 embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
                 executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                executable_path = Some(path);
                 for name in ["SELFONT", "CONFIG_ALL", "SUB_SPEEDCONFIG", "SUB_VOLUMECONFIG",
                              "SUB_SCREENOPTION", "SUB_SCREENOPTION_HALFHD", "SUB_SELFONT",
                              "VOLUMECONFIG", "SPEEDCONFIG"] {
@@ -150,6 +163,7 @@ impl Installation {
         Ok(Self {
             vfs,
             executable_name,
+            executable_path,
             embedded_entries,
             dialogs,
             profile,

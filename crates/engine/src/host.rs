@@ -458,12 +458,8 @@ impl EngineHost {
     }
     pub fn enable_background_image_decode(&mut self) { self.page_source.background_enabled = true; }
     pub fn set_text_encoding(&mut self, name: &str) -> Result<(),String> {
-        self.text_renderer.encoding = match name.to_ascii_uppercase().as_str() {
-            "" | "CP932" => encoding_rs::SHIFT_JIS,
-            "CP949" => encoding_rs::EUC_KR,
-            _ => encoding_rs::Encoding::for_label(name.as_bytes())
-                .ok_or_else(|| format!("Unknown Majiro text encoding {name}"))?,
-        };
+        self.text_renderer.encoding = crate::installation::text_codec(name)
+            .ok_or_else(|| format!("Unsupported Majiro text encoding {name}"))?;
         Ok(())
     }
     pub fn select_native_font_cache(&mut self, face: &[u8], width: i32, height: i32) {
@@ -568,6 +564,9 @@ impl EngineHost {
             eprintln!("[FONT] using {}", path.display());
         }
         Ok(Self::new_with_text(vfs, text_renderer, patch, profile))
+    }
+    pub fn with_edition_font(vfs: Vfs, font: fontdue::Font, profile: &crate::profile::GameProfile) -> Self {
+        Self::new_with_text(vfs, TextRenderer::from_fonts(vec![font], None), None, profile)
     }
     pub fn with_profile_and_font_bytes(
         vfs: Vfs,

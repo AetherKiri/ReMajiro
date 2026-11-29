@@ -355,7 +355,7 @@ impl TextRenderer {
         }
         Ok(Self::from_fonts(fonts, None))
     }
-    fn from_fonts(fonts: Vec<Font>, font_source: Option<PathBuf>) -> Self {
+    pub(crate) fn from_fonts(fonts: Vec<Font>, font_source: Option<PathBuf>) -> Self {
         Self {
             encoding: encoding_rs::SHIFT_JIS,
             fonts,

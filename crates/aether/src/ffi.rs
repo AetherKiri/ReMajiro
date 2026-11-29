@@ -1,6 +1,6 @@
 use super::{EmbeddedGame, Installation};
 use std::{
-    ffi::{c_char, CStr},
+    ffi::{c_char, c_void, CStr, CString},
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     ptr, slice,
@@ -45,6 +45,15 @@ fn guarded(f: impl FnOnce() -> Result<()>, err: *mut c_char, cap: usize) -> bool
 pub unsafe extern "C" fn mj_probe(root: *const c_char) -> bool {
     catch_unwind(|| string(root).is_ok_and(|s| Installation::probe(Path::new(s)))).unwrap_or(false)
 }
+type FontVisitor = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+type FontArchive = unsafe extern "C" fn(*const c_char, *mut c_void, FontVisitor);
+
+unsafe extern "C" fn visit_font(user: *mut c_void, bytes: *const u8, length: usize) {
+    if !user.is_null() && !bytes.is_null() && (1..=48 * 1024 * 1024).contains(&length) {
+        let visit = &mut *user.cast::<&mut dyn FnMut(&[u8])>();
+        let _ = catch_unwind(AssertUnwindSafe(|| visit(slice::from_raw_parts(bytes, length))));
+    }
+}
 #[no_mangle]
 pub unsafe extern "C" fn mj_open(
     root: *const c_char,
@@ -52,6 +61,7 @@ pub unsafe extern "C" fn mj_open(
     bank: *const c_char,
     font: *const c_char,
     encoding: *const c_char,
+    read_archive: Option<FontArchive>,
     err: *mut c_char,
     cap: usize,
 ) -> *mut EmbeddedGame {
@@ -66,6 +76,11 @@ pub unsafe extern "C" fn mj_open(
                 Path::new(string(bank)?),
                 font,
                 string(encoding).unwrap_or(""),
+                |path, mut visit| {
+                    if let (Some(read), Some(path)) = (read_archive, path.to_str().and_then(|s| CString::new(s).ok())) {
+                        read(path.as_ptr(), (&mut visit as *mut &mut dyn FnMut(&[u8])).cast(), visit_font);
+                    }
+                },
             )?));
             Ok(())
         },
