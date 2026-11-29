@@ -554,6 +554,13 @@ pub(super) fn scale_copy_page_region_channels(
     }
     changed
 }
+#[derive(Clone, Copy)]
+pub(super) enum ScaleAlpha {
+    Keep,
+    Opaque,
+    Sample,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hq_scale_copy_page_region(
     src: &Page,
@@ -568,6 +575,7 @@ pub(super) fn hq_scale_copy_page_region(
     dst_height: i32,
     scale_x: f32,
     scale_y: f32,
+    alpha: ScaleAlpha,
 ) -> bool {
     const ONE: i64 = 0x4000;
     const HALF: i64 = 0x2000;
@@ -701,7 +709,7 @@ pub(super) fn hq_scale_copy_page_region(
     }
     let source_stride = src.width as usize * 4;
     let destination_stride = dst.width as usize * 4;
-    let preserve_alpha = dst.alpha_masked;
+    let opaque = !dst.alpha_masked || matches!(alpha, ScaleAlpha::Opaque);
     let pixels = Arc::make_mut(&mut dst.pixels);
     let mut fixed_y = source_fixed_y;
     for row in 0..output_height {
@@ -725,8 +733,14 @@ pub(super) fn hq_scale_copy_page_region(
                 let bottom = horizontal(bottom_left, bottom_right, fixed_x, unit_x);
                 pixels[target + channel] = vertical(top, bottom, fixed_y);
             }
-            if !preserve_alpha {
-                pixels[target + 3] = 0xff;
+            if matches!(alpha, ScaleAlpha::Sample) {
+                let base = top_y * source_stride + left_x * 4;
+                let lower = bottom_y * source_stride + left_x * 4;
+                let top = horizontal(255 - src.pixels[base + 3], 255 - src.pixels[base + 7], fixed_x, unit_x);
+                let bottom = horizontal(255 - src.pixels[lower + 3], 255 - src.pixels[lower + 7], fixed_x, unit_x);
+                pixels[target + 3] = 255 - vertical(top, bottom, fixed_y);
+            } else if opaque {
+                pixels[target + 3] = 255;
             }
             fixed_x += step_x;
         }
@@ -1608,4 +1622,34 @@ pub(super) fn reprioritize_sprite(
         value.group_id = group;
     }
     true
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+    #[test]
+    fn half_size_sprite_filters_colour_and_inverse_alpha_independently() {
+        let source = Page {
+            width: 4,
+            height: 4,
+            pixels: Arc::new([[15,121,12,20, 93,103,70,70].repeat(2),
+                              [17,51,22,100, 219,130,169,170].repeat(2)].concat().repeat(2)),
+            presentation_seed: Arc::default(),
+            presentation: None,
+            indexed_samples: None,
+            indexed_palette: None,
+            revision: 0,
+            alpha_masked: true,
+            draw_mode: 0,
+        };
+        let mut destination = source.clone();
+        destination.width = 2;
+        destination.height = 2;
+        destination.pixels = Arc::new(vec![0; 16]);
+        assert!(hq_scale_copy_page_region(&source, &mut destination,
+            0, 0, 4, 4, 0, 0, 2, 2, 0.5, 0.5, ScaleAlpha::Sample));
+        for pixel in destination.pixels.chunks_exact(4) {
+            assert_eq!(pixel, [86, 101, 68, 90]);
+        }
+    }
 }

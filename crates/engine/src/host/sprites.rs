@@ -1446,23 +1446,36 @@ fn rasterize_transformed_sprite(
         alpha_masked: true,
         draw_mode: source.draw_mode,
     };
-    let changed = transform_copy_page_region(
-        source,
-        &mut transformed,
-        source_x,
-        source_y,
-        source_width,
-        source_height,
-        x - left,
-        y - top,
-        full_width,
-        full_height,
-        rotation_degrees,
-        scale_x,
-        scale_y,
-        source.alpha_masked,
-        true,
-    );
+    let smooth = crate::render_model::native_smooth_scale(rotation_degrees, scale_x, scale_y);
+    let changed = if smooth && source.indexed_samples.is_none() {
+        let alpha = if source.alpha_masked {
+            pixel_ops::ScaleAlpha::Sample
+        } else {
+            pixel_ops::ScaleAlpha::Opaque
+        };
+        hq_scale_copy_page_region(
+            source, &mut transformed, source_x, source_y, source_width, source_height,
+            x - left, y - top, full_width, full_height, scale_x, scale_y, alpha,
+        )
+    } else {
+        transform_copy_page_region(
+            source,
+            &mut transformed,
+            source_x,
+            source_y,
+            source_width,
+            source_height,
+            x - left,
+            y - top,
+            full_width,
+            full_height,
+            rotation_degrees,
+            scale_x,
+            scale_y,
+            source.alpha_masked,
+            true,
+        )
+    };
     transformed.presentation_seed = transformed.pixels.clone();
     changed.then_some((transformed, (left, top)))
 }

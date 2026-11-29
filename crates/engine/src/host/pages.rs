@@ -1181,8 +1181,7 @@ impl EngineHost {
         let destination_has_alpha = self.alpha_bindings.contains_key(&dst_page)
             || self.pages.get(&dst_page).is_some_and(|page| page.alpha_masked);
         let angle_milli = (f64::from(angle_degrees) * 1000.0).trunc() as i32;
-        let hq_scale = angle_milli % 360_000 == 0 && (scale_x != 1.0 || scale_y != 1.0)
-            && scale_x > 0.0 && scale_y > 0.0;
+        let hq_scale = crate::render_model::native_smooth_scale(angle_degrees, scale_x, scale_y);
         let Some(destination) = self.pages.get_mut(&dst_page) else {
             return;
         };
@@ -1221,6 +1220,7 @@ impl EngineHost {
                 dst_h,
                 scale_x,
                 scale_y,
+                pixel_ops::ScaleAlpha::Keep,
             )
         } else {
             transform_copy_page_region(
@@ -1265,6 +1265,7 @@ impl EngineHost {
                             dst_h,
                             scale_x,
                             scale_y,
+                            pixel_ops::ScaleAlpha::Keep,
                         );
                     }
                 }

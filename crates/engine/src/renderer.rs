@@ -23,6 +23,47 @@ struct GpuImage {
     height: u32,
     byte_size: u64,
 }
+/// Majiro uses 14-bit source steps and integer pixel centres. Deriving the
+/// mapping once per quad avoids floating-point drift across an entire scanline.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct NativeScale {
+    origin: [i32; 2],
+    step: [i32; 2],
+    first: [i32; 2],
+    last: [i32; 2],
+}
+
+impl NativeScale {
+    fn from_vertices(vertices: &[Vertex; 6], size: [u32; 2], target_scale: f32) -> Self {
+        let mut sampling = Self::default();
+        for (axis, dimension) in size.into_iter().enumerate() {
+            let first = (vertices[0].uv[axis] * dimension as f32).round() as i32;
+            let opposite = &vertices[axis + 1];
+            let end = (opposite.uv[axis] * dimension as f32).round() as i32;
+            let left = f64::from(vertices[0].pos[axis]) * f64::from(target_scale);
+            let right = f64::from(opposite.pos[axis]) * f64::from(target_scale);
+            let src_width = end - first;
+            let dst_width = right - left;
+            if src_width < 1 || dst_width <= 0.0 {
+                return Self::default();
+            }
+            let step = (16384.0 * f64::from(src_width) / dst_width).trunc() as i32;
+            if step == 0 {
+                return Self::default();
+            }
+            let centre = ((left + right) * 0.5).floor() as i64;
+            let origin = (i64::from(first) + i64::from(src_width / 2)) * 16384
+                - centre * i64::from(step) + i64::from(step / 2) - 8192;
+            sampling.origin[axis] = origin as i32;
+            sampling.step[axis] = step;
+            sampling.first[axis] = first.max(0);
+            sampling.last[axis] = end.min(dimension as i32) - 1;
+        }
+        sampling
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct QuadUniform {
@@ -34,6 +75,7 @@ struct QuadUniform {
     color_b: u32,
     parameter: i32,
     _padding_b: u32,
+    sampling: NativeScale,
 }
 #[derive(Clone)]
 struct Quad {
@@ -54,6 +96,18 @@ struct Quad {
     source_has_alpha: bool,
     draw_mode: u32,
 }
+impl Quad {
+    fn native_sampling(&self, vertices: &[Vertex; 6], presentation_scale: u32) -> NativeScale {
+        if crate::render_model::native_smooth_scale(self.rotation_degrees, self.scale_x, self.scale_y) {
+            NativeScale::from_vertices(
+                vertices, [self.image.width, self.image.height], presentation_scale as f32,
+            )
+        } else {
+            NativeScale::default()
+        }
+    }
+}
+
 #[derive(Clone)]
 enum MovieGpuFrame {
     Bgra8(Arc<GpuImage>),
@@ -665,6 +719,7 @@ impl Renderer {
                     color_b: 0,
                     parameter: 0,
                     _padding_b: 0,
+                    sampling: NativeScale::default(),
                 },
             );
         let page_bind_group = self.gpu.make_logical_bind_group(width, height);
@@ -2099,6 +2154,7 @@ impl Renderer {
                         color_b: 0,
                         parameter: 0,
                         _padding_b: 0,
+                        sampling: NativeScale::default(),
                     };
                     let source_vertices = page_op_vertices(
                         [sx as i32, sy as i32, width as i32, height as i32],
@@ -2263,6 +2319,7 @@ impl Renderer {
                                 color_b: 0,
                                 parameter: 0,
                                 _padding_b: 0,
+                                sampling: NativeScale::default(),
                             },
                         )
                     })
@@ -2352,7 +2409,7 @@ impl Renderer {
             }
             let scratch = self.operation_scratch(destination.width, destination.height);
             self.copy_image(encoder, &destination, &scratch);
-            let (source, source_is_presented_scene, vertices, uniform) = match operation {
+            let (source, source_is_presented_scene, vertices, mut uniform) = match operation {
                 PageOp::Fill { rect, color, mode, parameter, .. } => {
                     (
                         Some(scratch.clone()),
@@ -2376,6 +2433,7 @@ impl Renderer {
                             color_b: 0,
                             parameter,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2450,6 +2508,7 @@ impl Renderer {
                             color_b: 0,
                             parameter,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2470,6 +2529,7 @@ impl Renderer {
                             color_b,
                             parameter,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2536,6 +2596,7 @@ impl Renderer {
                             color_b: 0,
                             parameter,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2568,6 +2629,7 @@ impl Renderer {
                             color_b: 0,
                             parameter: 0,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2606,6 +2668,7 @@ impl Renderer {
                             color_b: 0,
                             parameter: 0,
                             _padding_b: 0,
+                            sampling: NativeScale::default(),
                         },
                     )
                 }
@@ -2618,6 +2681,13 @@ impl Renderer {
             } else {
                 &source.as_ref().expect("ordinary PageOp source").view
             };
+            if linear_filter {
+                let size = source.as_ref().map(|image| [image.width, image.height])
+                    .unwrap_or_else(|| [self.composition_texture.width(), self.composition_texture.height()]);
+                uniform.sampling = NativeScale::from_vertices(
+                    &vertices, size, destination.width as f32 / logical_width as f32,
+                );
+            }
             let (vertex_buffer, bind_group) = self
                 .make_draw_resources(
                     &vertices,
@@ -2936,6 +3006,7 @@ impl Renderer {
                             color_b: 0,
                             parameter: 0,
                             _padding_b: 0,
+                            sampling: quad.native_sampling(&vertices, self.presentation_scale),
                         },
                     );
                 let detail_tag = self.quad_gpu_tag(quad, "quad.nonlinear");
@@ -2998,6 +3069,7 @@ impl Renderer {
                             color_b: 0,
                             parameter: 0,
                             _padding_b: 0,
+                            sampling: quad.native_sampling(&vertices, self.presentation_scale),
                         },
                     );
                 pass.set_vertex_buffer(0, vertex_buffer.slice(..));
@@ -3061,6 +3133,7 @@ impl Renderer {
                                 color_b: 0,
                                 parameter: 0,
                                 _padding_b: 0,
+                                sampling: NativeScale::default(),
                             },
                         );
                     let mut pass = self
@@ -3143,6 +3216,7 @@ impl Renderer {
                     color_b: 0,
                     parameter: 0,
                     _padding_b: 0,
+                    sampling: NativeScale::default(),
                 },
             );
         let present_span = gpu_profile
@@ -3944,7 +4018,11 @@ fn transformed_quad_positions(
     let centre_y = y + height * 0.5;
     let half_w = width * scale_x * 0.5;
     let half_h = height * scale_y * 0.5;
-    let radians = rotation_degrees.to_radians();
+    let radians = if crate::render_model::native_smooth_scale(rotation_degrees, scale_x, scale_y) {
+        0.0
+    } else {
+        rotation_degrees.to_radians()
+    };
     let (sin, cos) = radians.sin_cos();
     let transform = |x: f32, y: f32| [
         centre_x + cos * x - sin * y,
@@ -3963,4 +4041,31 @@ fn padded_row_bytes(n: u32) -> u32 {
 fn clamp_surface_size(w: u32, h: u32, max_dim: u32) -> (u32, u32) {
     (w.max(1).min(max_dim), h.max(1).min(max_dim))
 }
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
 
+    #[test]
+    fn full_resolution_cg_samples_the_four_neighbours_in_each_half_size_cell() {
+        let vertices = transformed_page_op_vertices(
+            [-640, -360, 2560, 1440], [0, 0, 2560, 1440], 2560, 1440, 0.0, 0.5, 0.5,
+        );
+        let mapping = NativeScale::from_vertices(&vertices, [2560, 1440], 1.0);
+        assert_eq!(mapping.origin, [8192, 8192]);
+        assert_eq!(mapping.step, [32768, 32768]);
+        assert_eq!(mapping.first, [0, 0]);
+        assert_eq!(mapping.last, [2559, 1439]);
+    }
+
+    #[test]
+    fn stretched_odd_rect_centres_and_clips_like_cpu_page_copies() {
+        let vertices = transformed_page_op_vertices(
+            [2, 4, 5, 5], [-1, -2, 5, 5], 3, 2, 0.0, 2.0, 2.0,
+        );
+        let mapping = NativeScale::from_vertices(&vertices, [3, 2], 1.0);
+        assert_eq!(mapping.step, [8192; 2]);
+        assert_eq!(mapping.origin, [-20480, -53248]);
+        assert_eq!(mapping.first, [0, 0]);
+        assert_eq!(mapping.last, [2, 1]);
+    }
+}

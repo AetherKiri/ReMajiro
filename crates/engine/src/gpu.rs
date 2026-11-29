@@ -402,6 +402,10 @@ struct QuadUniform {
     color_b: u32,
     parameter: i32,
     padding_b: u32,
+    sample_origin: vec2<i32>,
+    sample_step: vec2<i32>,
+    sample_first: vec2<i32>,
+    sample_last: vec2<i32>,
 };
 @group(1) @binding(2) var<uniform> quad: QuadUniform;
 
@@ -439,9 +443,36 @@ fn vs_main(in: VsIn) -> VsOut {
 // (`round(x - 0.5) == floor(x)` away from exact half-integers).
 const HALF_LSB: f32 = 0.5 / 255.0;
 
+fn sample_source(uv: vec2<f32>, pixel: vec2<f32>) -> vec4<f32> {
+    if (quad.sample_step.x == 0) {
+        return textureSampleLevel(tex, samp, uv, 0.0);
+    }
+    let fixed = quad.sample_origin + vec2<i32>(pixel) * quad.sample_step;
+    let cell = fixed >> vec2<u32>(14u);
+    if (any(cell < quad.sample_first) || any(cell >= quad.sample_last)) {
+        discard;
+    }
+    let fraction = vec2<u32>(fixed & vec2<i32>(16383));
+    var tl = vec4<u32>(round(textureLoad(tex, cell, 0) * 255.0));
+    var tr = vec4<u32>(round(textureLoad(tex, cell + vec2<i32>(1, 0), 0) * 255.0));
+    var bl = vec4<u32>(round(textureLoad(tex, cell + vec2<i32>(0, 1), 0) * 255.0));
+    var br = vec4<u32>(round(textureLoad(tex, cell + vec2<i32>(1, 1), 0) * 255.0));
+    tl.a = 255u - tl.a;
+    tr.a = 255u - tr.a;
+    bl.a = 255u - bl.a;
+    br.a = 255u - br.a;
+    let horizontal = select(fraction.x, 0u, quad.sample_step.x == 16384);
+    let top = (tl * (16384u - horizontal) + tr * horizontal) >> vec4<u32>(14u);
+    let bottom = (bl * (16384u - horizontal) + br * horizontal) >> vec4<u32>(14u);
+    let weight = fraction.y >> 6u;
+    var result = (top * (256u - weight) + bottom * (weight + 1u)) >> vec4<u32>(8u);
+    result.a = 255u - result.a;
+    return vec4<f32>(result) / 255.0;
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSample(tex, samp, in.uv);
+    let c = sample_source(in.uv, in.clip_pos.xy);
     if (quad.draw_mode == 1u) {
         if (quad.native_transparency == 255u) {
             return vec4<f32>(0.0);
@@ -498,7 +529,7 @@ fn mode4_channel(source: u32, destination: u32, transparency: u32) -> u32 {
 
 @fragment
 fn fs_nonlinear(in: VsOut) -> @location(0) vec4<f32> {
-    let source = vec4<u32>(round(textureSample(tex, samp, in.uv) * 255.0));
+    let source = vec4<u32>(round(sample_source(in.uv, in.clip_pos.xy) * 255.0));
     let pixel = vec2<i32>(in.clip_pos.xy);
     let destination = vec4<u32>(round(textureLoad(destination_tex, pixel, 0) * 255.0));
     let transparency = quad.native_transparency;
@@ -527,7 +558,7 @@ fn unpack_rgb(value: u32) -> vec3<u32> {
 fn fs_page_op(in: VsOut) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.clip_pos.xy);
     let old = vec4<u32>(round(textureLoad(destination_tex, pixel, 0) * 255.0));
-    let source = vec4<u32>(round(textureSample(tex, samp, in.uv) * 255.0));
+    let source = vec4<u32>(round(sample_source(in.uv, in.clip_pos.xy) * 255.0));
     let mode = quad.draw_mode;
     let a = unpack_rgb(quad.color_a);
     let b = unpack_rgb(quad.color_b);
@@ -700,7 +731,7 @@ fn fs_page_op(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureSample(tex, samp, in.uv).rgb, 1.0);
+    return vec4<f32>(sample_source(in.uv, in.clip_pos.xy).rgb, 1.0);
 }
 "#;
 const MOVIE_SHADER_SRC: &str = r#"

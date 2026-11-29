@@ -366,7 +366,7 @@ impl Host for EngineHost {
                     angle_degrees,
                     scale_x,
                     scale_y,
-                    linear_filter: false,
+                    linear_filter: crate::render_model::native_smooth_scale(angle_degrees, scale_x, scale_y),
                     mode,
                     parameter,
                     source_has_alpha: replay.source_has_alpha,

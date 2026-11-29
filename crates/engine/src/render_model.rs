@@ -261,4 +261,10 @@ mod viewport_tests {
         assert_eq!(zoom.destination([0,0]),None);
     }
 }
-
+/// A positive stretch with no effective rotation uses Majiro's separable
+/// fixed-point resampler. Mirroring and rotation take the affine path.
+pub(crate) fn native_smooth_scale(angle: f32, x: f32, y: f32) -> bool {
+    angle.is_finite() && x.is_finite() && y.is_finite()
+        && (f64::from(angle) * 1000.0).trunc() as i32 % 360_000 == 0
+        && f64::from(x) > 0.002 && f64::from(y) > 0.002 && (x != 1.0 || y != 1.0)
+}
