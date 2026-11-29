@@ -37,7 +37,10 @@ struct Variable {
 }
 
 struct Turn {
-    owner: (u32, u32),
+    owner: u32,
+    script: Option<usize>,
+    opcode_ip: usize,
+    hash: u32,
     cpu: Cpu,
     variables: Vec<Variable>,
     next_slot: u32,
@@ -58,6 +61,9 @@ const ARENA: u32 = SCRATCH + 1024;
 impl Rules {
     pub fn cancel_turn(&mut self) {
         self.active = None;
+        if let Some(program) = &mut self.program {
+            program.memory.finish_turn(false);
+        }
     }
 
     pub fn install(&mut self, path: PathBuf) {
@@ -73,15 +79,17 @@ impl Rules {
         hash: u32,
         values: &[Value],
         difficulty: i32,
+        opcode_ip: usize,
     ) -> Result<Status> {
         if self.program.is_none() {
-            let Some(path) = self.path.take() else {
+            let Some(path) = self.path.as_deref() else {
                 return Ok(Status::NoEdition);
             };
-            let (memory, edition) = match Memory::open(&path) {
+            let (memory, edition) = match Memory::open(path) {
                 Ok(v) => v,
                 Err(e) if e == "unrecognized Majiro tile-rule revision" => {
-                    return Ok(Status::NoEdition)
+                    self.path = None;
+                    return Ok(Status::NoEdition);
                 }
                 Err(e) => return Err(e),
             };
@@ -91,11 +99,27 @@ impl Rules {
                 instructions: HashMap::new(),
             });
         }
-        let program = self.program.as_mut().unwrap();
-        let owner = (vm.active_function_id, hash);
-        if self.active.as_ref().is_some_and(|t| t.owner != owner) {
-            return Ok(Status::Yield);
+        let owner = vm.active_function_id;
+        let script = vm.current_script_idx();
+        if let Some(turn) = &self.active {
+            if turn.owner != owner {
+                // Other script threads wait only while the caller is still suspended
+                // at this syscall. A scene change can retire it or enter its finalizer.
+                let frame = vm
+                    .find_ctx_by_function_id(turn.owner)
+                    .and_then(|idx| vm.suspended_ctxs[idx].as_ref())
+                    .and_then(|ctx| ctx.frames.last());
+                if frame.is_some_and(|f| {
+                    Some(f.script_idx) == turn.script && f.cursor.ip == turn.opcode_ip
+                }) {
+                    return Ok(Status::Yield);
+                }
+                self.cancel_turn();
+            } else if (turn.script, turn.opcode_ip, turn.hash) != (script, opcode_ip, hash) {
+                self.cancel_turn();
+            }
         }
+        let program = self.program.as_mut().unwrap();
         if self.active.is_none() {
             let index = CALLS
                 .binary_search(&hash)
@@ -112,6 +136,9 @@ impl Rules {
             let cpu = Cpu::start(program.edition.entries[index], &mut program.memory)?;
             self.active = Some(Turn {
                 owner,
+                script,
+                opcode_ip,
+                hash,
                 cpu,
                 variables: Vec::new(),
                 next_slot: ARENA,
@@ -127,6 +154,7 @@ impl Rules {
                 let result = turn.result.ok_or("tile rule returned without a result")?;
                 turn.commit(vm, &program.memory)?;
                 vm.rng_state = turn.rng;
+                program.memory.finish_turn(true);
                 self.active = None;
                 return Ok(Status::Done(result));
             }

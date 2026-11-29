@@ -151,7 +151,7 @@ impl crate::exec::Vm {
         dispatch_handler!(self.handle_text_first_line_localized(hash, host));
         dispatch_handler!(self.handle_inner_strmath(hash, count, has_retval, & args));
         dispatch_handler!(self.handle_inner_file(hash, count, has_retval, host, & args));
-        dispatch_handler!(self.handle_inner_gameplay(hash, count, &args, host));
+        dispatch_handler!(self.handle_inner_gameplay(hash, count, &args, host, opcode_start_ip));
         if let Some(r) = self.handle_inner_init(hash, count, has_retval, host, &args) {
             return Ok(r);
         }

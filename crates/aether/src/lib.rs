@@ -145,10 +145,14 @@ impl EmbeddedGame {
             || self.paused
             || self.exited
             || self.session.awaiting_input_dialog()
-            || self.wake.is_none_or(|at| Instant::now() < at)
         {
             return Ok(());
         }
+        if self.session.prepare_movie() {
+            self.wake = Some(Instant::now());
+            return Ok(());
+        }
+        if self.wake.is_none_or(|at| Instant::now() < at) { return Ok(()); }
         // Script delays and animation timestamps are sampled at the beginning of the tick.
         // Rendering and readback consume part of this interval on the host display clock.
         let started = Instant::now();

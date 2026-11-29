@@ -55,7 +55,7 @@ fn check_fixture(fixture: &Path, text: &str) -> usize {
                     .map(|n| Value::int(n.parse().unwrap()))
                     .collect();
                 let result = loop {
-                    match rules.invoke(&mut vm, h, &args, 1).unwrap_or_else(|e| {
+                    match rules.invoke(&mut vm, h, &args, 1, 0).unwrap_or_else(|e| {
                         panic!("{} call {count} {h:08x}: {e}", fixture.display())
                     }) {
                         Status::Done(n) => break n,

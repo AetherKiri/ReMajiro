@@ -556,6 +556,7 @@ impl GameSession {
     pub fn install_movie_players(&mut self, movie: Box<dyn engine::video::MoviePlayback>, texture: Box<dyn engine::video::MoviePlayback>) {
         self.host.install_movie_players(movie, texture);
     }
+    pub fn prepare_movie(&mut self) -> bool { self.host.prepare_movie() }
     pub fn pause_movies(&mut self, paused: bool) { self.host.pause_movies(paused); }
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.host.take_input_dialog() }
     pub fn take_native_form(&mut self) -> Option<String> { self.host.take_native_form() }

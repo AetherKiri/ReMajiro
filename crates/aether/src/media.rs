@@ -39,9 +39,17 @@ pub struct Player {
     end: Option<i64>,
     repeat: bool,
     active: bool,
+    startup: Option<Startup>,
+    volume: i32,
+    paused: bool,
     serial: Option<u64>,
     revision: u64,
     frame: Option<RenderMovieFrame>,
+}
+
+enum Startup {
+    Open(CString),
+    Start,
 }
 
 impl Player {
@@ -60,6 +68,9 @@ impl Player {
             end: None,
             repeat: false,
             active: false,
+            startup: None,
+            volume: 1000,
+            paused: false,
             serial: None,
             revision: 0,
             frame: None,
@@ -80,26 +91,46 @@ impl MoviePlayback for Player {
         let Some(path) = path.to_str().and_then(|s| CString::new(s).ok()) else {
             return false;
         };
-        self.player = (self.api.open)(self.api.user, path.as_ptr());
-        if self.player.is_null() {
-            return false;
-        }
+        self.startup = Some(Startup::Open(path));
         self.target = target;
         self.start = start_ms;
         self.end = (duration_ms >= 0).then_some(i64::from(start_ms) + i64::from(duration_ms));
         self.repeat = repeat;
-        self.set_volume(volume);
-        if (start_ms != 0 && !(self.api.seek)(self.api.user, self.player, i64::from(start_ms)))
-            || !(self.api.play)(self.api.user, self.player, true)
-        {
-            self.close();
-            return false;
-        }
+        self.volume = volume;
+        self.paused = false;
         self.active = true;
         true
     }
+    fn prepare(&mut self) -> bool {
+        let Some(step) = self.startup.take() else {
+            return false;
+        };
+        // Both calls enter the host's synchronous media API. Give each its own
+        // presentation tick so demux probing and VM/render work cannot stack up.
+        match step {
+            Startup::Open(path) => {
+                self.player = (self.api.open)(self.api.user, path.as_ptr());
+                if self.player.is_null() {
+                    self.close();
+                } else {
+                    self.startup = Some(Startup::Start);
+                }
+            }
+            Startup::Start => {
+                self.set_volume(self.volume);
+                if (self.start != 0
+                    && !(self.api.seek)(self.api.user, self.player, i64::from(self.start)))
+                    || (!self.paused && !(self.api.play)(self.api.user, self.player, true))
+                {
+                    self.close();
+                }
+            }
+        }
+        true
+    }
     fn set_volume(&mut self, volume: i32) {
-        if !self.player.is_null() {
+        self.volume = volume;
+        if !self.player.is_null() && self.startup.is_none() {
             (self.api.volume)(
                 self.api.user,
                 self.player,
@@ -108,12 +139,13 @@ impl MoviePlayback for Player {
         }
     }
     fn pause(&mut self, paused: bool) {
-        if self.active {
+        self.paused = paused;
+        if self.active && self.startup.is_none() {
             (self.api.play)(self.api.user, self.player, !paused);
         }
     }
     fn poll(&mut self) -> bool {
-        if !self.active {
+        if !self.active || self.startup.is_some() {
             return false;
         }
         let mut state = MediaState::default();
@@ -182,6 +214,7 @@ impl MoviePlayback for Player {
         self.frame.clone()
     }
     fn close(&mut self) {
+        self.startup = None;
         if !self.player.is_null() {
             (self.api.close)(self.api.user, self.player);
             self.player = ptr::null_mut();
@@ -201,4 +234,106 @@ impl Drop for Player {
 pub extern "C" fn mj_install_media(game: &mut super::EmbeddedGame, api: &MediaApi) {
     game.session
         .install_movie_players(Box::new(Player::new(*api)), Box::new(Player::new(*api)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoder_startup_can_be_skipped_paused_and_closed_between_ticks() {
+        struct Calls(Vec<&'static str>);
+        unsafe fn record(user: *mut c_void, op: &'static str) {
+            (*user.cast::<Calls>()).0.push(op);
+        }
+        extern "C" fn open(user: *mut c_void, _: *const c_char) -> *mut c_void {
+            unsafe {
+                record(user, "open");
+            }
+            user
+        }
+        extern "C" fn close(u: *mut c_void, _: *mut c_void) {
+            unsafe {
+                record(u, "close");
+            }
+        }
+        extern "C" fn play(u: *mut c_void, _: *mut c_void, on: bool) -> bool {
+            unsafe {
+                record(u, if on { "play" } else { "pause" });
+            }
+            true
+        }
+        extern "C" fn seek(u: *mut c_void, _: *mut c_void, _: i64) -> bool {
+            unsafe {
+                record(u, "seek");
+            }
+            true
+        }
+        extern "C" fn volume(u: *mut c_void, _: *mut c_void, _: f64) {
+            unsafe {
+                record(u, "volume");
+            }
+        }
+        extern "C" fn state(_: *mut c_void, _: *mut c_void, _: *mut MediaState) -> bool {
+            false
+        }
+        extern "C" fn read(
+            _: *mut c_void,
+            _: *mut c_void,
+            _: *mut u8,
+            _: usize,
+            _: u32,
+            _: u32,
+        ) -> bool {
+            false
+        }
+        let mut calls = Calls(Vec::new());
+        let api = MediaApi {
+            user: (&mut calls as *mut Calls).cast(),
+            open,
+            close,
+            play,
+            seek,
+            volume,
+            state,
+            read,
+        };
+        let mut player = Player::new(api);
+        let start = |p: &mut Player| {
+            p.open(
+                Path::new("opening.mpg"),
+                MovieTarget {
+                    visible: true,
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                800,
+                200,
+                -1,
+                false,
+            )
+        };
+        assert!(start(&mut player));
+        player.close();
+        assert!(!player.prepare());
+        assert!(calls.0.is_empty());
+        assert!(start(&mut player));
+        assert!(player.playing());
+        assert!(player.prepare());
+        player.pause(true);
+        assert!(!player.poll());
+        assert!(player.prepare());
+        assert_eq!(calls.0, ["open", "volume", "seek"]);
+        player.pause(false);
+        assert!(start(&mut player));
+        assert!(player.prepare());
+        player.close();
+        assert!(!player.playing());
+        assert_eq!(
+            calls.0,
+            ["open", "volume", "seek", "play", "close", "open", "close"]
+        );
+    }
 }

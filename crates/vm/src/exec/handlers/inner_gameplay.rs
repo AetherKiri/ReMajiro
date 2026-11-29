@@ -1,7 +1,7 @@
-use crate::exec::VmError;
-use crate::value::{Value, ValueData};
 use super::helpers::InnerArgs;
 use super::inner::InnerOutcome;
+use crate::exec::VmError;
+use crate::value::{Value, ValueData};
 pub(super) const HASHES: &[u32] = crate::mahjong::CALLS;
 impl crate::exec::Vm {
     pub(super) fn handle_inner_gameplay<H: crate::host::Host>(
@@ -10,19 +10,31 @@ impl crate::exec::Vm {
         count: usize,
         args: &[Value],
         host: &mut H,
+        opcode_start_ip: usize,
     ) -> Option<Result<InnerOutcome, VmError>> {
-        if HASHES.binary_search(&hash).is_err() {return None;}
-        let mut rules=std::mem::take(&mut self.mahjong);
-        let result=rules.invoke(self,hash,args,host.config_load(b"Nanido",1));
-        self.mahjong=rules;
+        if HASHES.binary_search(&hash).is_err() {
+            return None;
+        }
+        let mut rules = std::mem::take(&mut self.mahjong);
+        let result = rules.invoke(
+            self,
+            hash,
+            args,
+            host.config_load(b"Nanido", 1),
+            opcode_start_ip,
+        );
+        if result.is_err() {
+            rules.cancel_turn();
+        }
+        self.mahjong = rules;
         match result {
-            Ok(crate::mahjong::Status::Done(n))=>{
+            Ok(crate::mahjong::Status::Done(n)) => {
                 self.stack.push(Value::int(n));
                 return Some(Ok(InnerOutcome::Normal));
             }
-            Ok(crate::mahjong::Status::Yield)=>return Some(Ok(InnerOutcome::YieldNoPresent)),
-            Err(message)=>return Some(Err(VmError::Other(message))),
-            Ok(crate::mahjong::Status::NoEdition)=>{}
+            Ok(crate::mahjong::Status::Yield) => return Some(Ok(InnerOutcome::YieldNoPresent)),
+            Err(message) => return Some(Err(VmError::Other(message))),
+            Ok(crate::mahjong::Status::NoEdition) => {}
         }
         match hash {
             0x23D5D11D => {
@@ -36,7 +48,9 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
-            _ => Some(Err(VmError::Other(format!("No matching installed Majiro tile rules for {hash:#010x}")))),
+            _ => Some(Err(VmError::Other(format!(
+                "No matching installed Majiro tile rules for {hash:#010x}"
+            )))),
         }
     }
 }
@@ -80,11 +94,15 @@ fn mahjong_winning_path_count(vm: &crate::exec::Vm, player: i32) -> i32 {
         if excluded
             .and_then(|flags| flags.get(base + offset))
             .and_then(Value::as_int)
-            .unwrap_or(0) != 0
+            .unwrap_or(0)
+            != 0
         {
             continue;
         }
-        let tile = hand.get(base + offset).and_then(Value::as_int).unwrap_or(-1);
+        let tile = hand
+            .get(base + offset)
+            .and_then(Value::as_int)
+            .unwrap_or(-1);
         if (0..400).contains(&tile) {
             counts[(tile / 10) as usize] += 1;
         }
@@ -126,9 +144,7 @@ fn native_hand_is_complete(counts: &[i32; 40]) -> bool {
                     remaining[tile] -= amount;
                     remaining[tile + 1] -= amount;
                     remaining[tile + 2] -= amount;
-                    if remaining[tile] < 0 || remaining[tile + 1] < 0
-                        || remaining[tile + 2] < 0
-                    {
+                    if remaining[tile] < 0 || remaining[tile + 1] < 0 || remaining[tile + 2] < 0 {
                         valid = false;
                         break;
                     }
@@ -186,7 +202,11 @@ fn sort_mahjong_hand(vm: &mut crate::exec::Vm, player: i32) {
         .map(|flags| {
             let mut offset = 0_usize;
             while offset < 14
-                && flags.get(base + offset).and_then(Value::as_int).unwrap_or(0) != 0
+                && flags
+                    .get(base + offset)
+                    .and_then(Value::as_int)
+                    .unwrap_or(0)
+                    != 0
             {
                 offset += 3;
             }
@@ -208,8 +228,6 @@ fn sort_mahjong_hand(vm: &mut crate::exec::Vm, player: i32) {
     let start = base.saturating_add(reserved);
     let end = base.saturating_add(14).min(cells.len());
     if start < end {
-        cells[start..end]
-            .sort_by_key(|value| value.as_int().unwrap_or(value.bits as i32));
+        cells[start..end].sort_by_key(|value| value.as_int().unwrap_or(value.bits as i32));
     }
 }
-

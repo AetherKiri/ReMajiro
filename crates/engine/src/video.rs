@@ -243,6 +243,8 @@ pub struct MovieTarget {
 }
 /// A platform-owned player with its own playback clock and audio output.
 pub trait MoviePlayback {
+    /// Run one pending host decoder operation before the next script slice.
+    fn prepare(&mut self) -> bool { false }
     fn open(&mut self, path: &Path, target: MovieTarget, volume: i32, start_ms: u32, duration_ms: i32, repeat: bool) -> bool;
     fn set_volume(&mut self, volume: i32);
     fn pause(&mut self, paused: bool);
@@ -274,6 +276,9 @@ impl MoviePlayer {
     pub fn set_backend(&mut self, backend: Box<dyn MoviePlayback>) {
         self.cleanup();
         self.external = Some(backend);
+    }
+    pub fn prepare(&mut self) -> bool {
+        self.external.as_mut().is_some_and(|player| player.prepare())
     }
     pub fn pause(&mut self, paused: bool) {
         if let Some(player) = &mut self.external { player.pause(paused); }

@@ -1,6 +1,7 @@
 //! Data and stack for the installed game's integer tile-rule kernel.
 use super::editions::EDITIONS;
 use std::{
+    collections::HashMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
@@ -38,6 +39,7 @@ pub(super) struct Memory {
     image: Vec<u8>,
     writable: Vec<bool>,
     scratch: Vec<u8>,
+    saved_pages: HashMap<usize, Box<[u8]>>,
 }
 
 pub(super) type Result<T> = std::result::Result<T, String>;
@@ -105,6 +107,7 @@ impl Memory {
             image,
             writable,
             scratch: vec![0; SCRATCH_SIZE],
+            saved_pages: HashMap::new(),
         };
         let edition = EDITIONS
             .iter()
@@ -134,6 +137,14 @@ impl Memory {
             .and_then(|end| data.get(index..end))
             .ok_or_else(|| format!("tile read outside data at {at:#x}"))
     }
+    pub fn finish_turn(&mut self, commit: bool) {
+        for (page, bytes) in self.saved_pages.drain() {
+            if !commit {
+                let start = page * PAGE;
+                self.image[start..start + bytes.len()].copy_from_slice(&bytes);
+            }
+        }
+    }
     pub fn write(&mut self, at: u32, data: &[u8]) -> Result<()> {
         if data.is_empty() {
             return Ok(());
@@ -143,12 +154,21 @@ impl Memory {
         } else {
             let start = at.wrapping_sub(self.base) as usize;
             let end = start.checked_add(data.len()).ok_or("tile write overflow")?;
+            if end > self.image.len() {
+                return Err("tile write outside image".into());
+            }
             if !self
                 .writable
                 .get(start / PAGE..end.div_ceil(PAGE))
                 .is_some_and(|pages| pages.iter().all(|p| *p))
             {
                 return Err(format!("tile write outside mutable data at {at:#x}"));
+            }
+            for page in start / PAGE..end.div_ceil(PAGE) {
+                self.saved_pages.entry(page).or_insert_with(|| {
+                    let offset = page * PAGE;
+                    self.image[offset..(offset + PAGE).min(self.image.len())].into()
+                });
             }
             (self.base, &mut self.image)
         };
@@ -165,5 +185,29 @@ impl Memory {
     }
     pub fn put(&mut self, at: u32, value: u32) -> Result<()> {
         self.write(at, &value.to_le_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_turn_restores_cross_page_writes_and_keeps_completed_turns() {
+        let mut memory = Memory {
+            base: 0,
+            image: vec![0; PAGE + 3],
+            writable: vec![true, true],
+            scratch: Vec::new(),
+            saved_pages: HashMap::new(),
+        };
+        let address = PAGE as u32 - 1;
+        memory.put(address, 0x76543210).unwrap();
+        memory.finish_turn(true);
+        memory.put(address, 1).unwrap();
+        memory.put(address, 2).unwrap();
+        memory.finish_turn(false);
+        assert_eq!(memory.word(address).unwrap(), 0x76543210);
+        assert!(memory.saved_pages.is_empty());
     }
 }

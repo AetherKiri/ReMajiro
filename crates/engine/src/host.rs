@@ -451,6 +451,9 @@ pub struct EngineHost {
     exit_requested: bool,
 }
 impl EngineHost {
+    pub fn prepare_movie(&mut self) -> bool {
+        self.movie.prepare() || self.texture_movie.prepare()
+    }
     pub fn install_movie_players(&mut self, movie: Box<dyn crate::video::MoviePlayback>, texture: Box<dyn crate::video::MoviePlayback>) {
         self.movie.set_backend(movie);
         self.texture_movie.set_backend(texture);
