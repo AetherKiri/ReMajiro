@@ -187,6 +187,12 @@ pub unsafe extern "C" fn mj_answer_export(
     )
 }
 #[no_mangle]
+pub unsafe extern "C" fn mj_answer_form(
+    game: &mut EmbeddedGame, response: *const c_char, err: *mut c_char, cap: usize,
+) -> bool {
+    guarded(|| { game.answer_form(string(response)?); Ok(()) }, err, cap)
+}
+#[no_mangle]
 pub unsafe extern "C" fn mj_answer_message(
     game: &mut EmbeddedGame,
     accepted: bool,
@@ -233,9 +239,9 @@ pub unsafe extern "C" fn mj_input(
             let event = match kind {
                 1 | 3 => Input::PointerButton {
                     button: match value {
-                        1 => PointerButton::Left,
-                        2 => PointerButton::Right,
-                        3 => PointerButton::Middle,
+                        0 => PointerButton::Left,
+                        1 => PointerButton::Right,
+                        2 => PointerButton::Middle,
                         _ => return Ok(()),
                     },
                     pressed: kind == 1,
@@ -243,7 +249,7 @@ pub unsafe extern "C" fn mj_input(
                     y,
                 },
                 2 => Input::PointerMove { x, y },
-                4 => Input::Wheel { up: value > 0 },
+                4 if value != 0 => Input::Wheel { up: value > 0 },
                 5 | 6 if (1..=255).contains(&value) => Input::Key {
                     virtual_key: value as u8,
                     pressed: kind == 5,

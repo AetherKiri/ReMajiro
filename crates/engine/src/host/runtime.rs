@@ -70,17 +70,20 @@ impl EngineHost {
                 self.config_values.entry(key.to_vec()).or_insert(value);
             }
         }
+        self.sync_dialog_audio();
     }
-    pub(super) fn config_load_impl(&mut self, name: &[u8], default: i32) -> i32 {
+    pub(super) fn config_load_impl(&self, name: &[u8], default: i32) -> i32 {
         let name = name.split(|&b| b == 0).next().unwrap_or_default();
         self.config_values.get(&name.to_ascii_lowercase()).copied().unwrap_or(default)
     }
     pub(super) fn config_store_impl(&mut self, name: &[u8], value: i32) {
+        if self.update_config_value(name, value) { self.flush_config_file_impl(); }
+    }
+    pub(super) fn update_config_value(&mut self, name: &[u8], value: i32) -> bool {
         let name = name.split(|&b| b == 0).next().unwrap_or_default().to_ascii_lowercase();
         self.text_renderer.font_setting(&name, value != 0);
         self.config_strings.remove(&name);
-        if self.config_values.insert(name, value) == Some(value) { return; }
-        self.flush_config_file_impl();
+        self.config_values.insert(name, value) != Some(value)
     }
     pub(super) fn config_store_string_impl(&mut self, name: &[u8], value: &[u8]) {
         let key = name.to_ascii_lowercase();
@@ -173,7 +176,7 @@ impl EngineHost {
             .config_file
         );
     }
-    fn flush_config_file_impl(&self) {
+    pub(super) fn flush_config_file_impl(&self) {
         let mut entries: Vec<_> = self.config_values.iter().collect();
         entries.sort_unstable_by_key(|(left, _)| *left);
         let mut bytes = Vec::with_capacity(12 + entries.len() * 16);

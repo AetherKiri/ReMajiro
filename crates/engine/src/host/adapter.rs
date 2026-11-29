@@ -204,9 +204,31 @@ impl Host for EngineHost {
             self.selected_font_face)
         );
     }
-    fn select_font_face(&mut self, current: &[u8], mode: i32) -> Vec<u8> {
-        self.set_selected_font_face(current, mode);
-        self.selected_font_face.clone()
+    fn register_font_name(&mut self, raw: &[u8]) {
+        let name = self.text_renderer.encoding.decode(raw.split(|v| *v == 0).next().unwrap_or_default()).0;
+        if !name.is_empty() && !self.forms.script_faces.iter().any(|face| face == &name) {
+            self.forms.script_faces.push(name.into_owned());
+        }
+    }
+    fn select_font_face(&mut self, current: &[u8], mode: i32) -> Option<Vec<u8>> {
+        self.choose_native_font(current, mode)
+    }
+    fn settings_dialog(&mut self, dialog: vm::host::SettingsDialog) -> bool {
+        self.show_settings(dialog)
+    }
+    fn config_get_quicksave_failsafe(&mut self) -> i32 {
+        let default = self.forms.number("QUICKSAVE_FAILSAFE", 0);
+        self.config_load_impl(b"QuicksaveFailsafe", default)
+    }
+    fn config_set_quicksave_failsafe(&mut self, value: i32) {
+        self.config_store_impl(b"QuicksaveFailsafe", value);
+    }
+    fn config_get_quickload_failsafe(&mut self) -> i32 {
+        let default = self.forms.number("QUICKLOAD_FAILSAFE", 2);
+        self.config_load_impl(b"QuickloadFailsafe", default)
+    }
+    fn config_set_quickload_failsafe(&mut self, value: i32) {
+        self.config_store_impl(b"QuickloadFailsafe", value);
     }
     fn load_script(&mut self, name: &str) -> Option<LoadedScript> {
         self.load_script_impl(name)
@@ -1627,7 +1649,6 @@ impl Host for EngineHost {
             self.pending_cursor_image = Some(path);
         }
     }
-    fn focus_window(&mut self) { self.pending_window_focus = true; }
     #[cfg(not(target_arch = "wasm32"))]
     fn write_picture_cache(&mut self, handle: u32, raw: &[u8]) {
         let Some(page) = self.page_for_read(handle) else { return };

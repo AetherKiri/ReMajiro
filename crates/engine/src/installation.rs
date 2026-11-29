@@ -9,6 +9,7 @@ use std::{
 pub struct Installation {
     pub vfs: Vfs,
     pub profile: GameProfile,
+    pub dialogs: HashMap<String, formats::dialog::Dialog>,
     pub environment: HashMap<String, Vec<u8>>,
 }
 impl Installation {
@@ -69,6 +70,7 @@ impl Installation {
             candidates.insert(0, root.join(entry));
         }
         let mut layout = SavLayout::OWARUSEKAI;
+        let mut dialogs = HashMap::new();
         let mut config = "majiro.env".to_owned();
         for path in candidates {
             if !fs::metadata(&path).is_ok_and(|f| f.is_file() && f.len() <= 64 * 1024 * 1024) {
@@ -89,6 +91,13 @@ impl Installation {
             if vfs.exists(&name) {
                 config = name;
                 layout = version;
+                for name in ["SELFONT", "CONFIG_ALL", "SUB_SPEEDCONFIG", "SUB_VOLUMECONFIG",
+                             "SUB_SCREENOPTION", "SUB_SCREENOPTION_HALFHD", "SUB_SELFONT",
+                             "VOLUMECONFIG", "SPEEDCONFIG"] {
+                    if let Some(dialog) = formats::pe::dialog_resource(&bytes, name) {
+                        dialogs.insert(name.to_owned(), dialog);
+                    }
+                }
                 break;
             }
         }
@@ -134,6 +143,7 @@ impl Installation {
         };
         Ok(Self {
             vfs,
+            dialogs,
             profile,
             environment,
         })

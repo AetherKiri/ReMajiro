@@ -83,6 +83,7 @@ impl EmbeddedGame {
             host.enable_render_profiling();
         }
         host.forward_message_boxes();
+        host.install_dialogs(install.dialogs, &install.environment);
         host.set_text_encoding(encoding)?;
         host.change_cursor(b"cursor.cur");
         prepare_savedata(root, bank)?;
@@ -168,7 +169,9 @@ impl EmbeddedGame {
         self.session.read_rgba(pixels)
     }
     pub fn input(&mut self, input: Input) {
-        if self.session.awaiting_input_dialog() {
+        if self.session.awaiting_input_dialog()
+            && !matches!(input, Input::PointerButton { pressed: false, .. }
+                | Input::Key { pressed: false, .. } | Input::Focused(false)) {
             return;
         }
         self.session.on_input(input);
@@ -198,8 +201,14 @@ impl EmbeddedGame {
                 serde_json::json!({"style": style, "title": self.title, "message": message});
             return Some(("majiro_message", payload.to_string()));
         }
+        if let Some(form) = self.session.take_native_form() {
+            return Some(("runtime_form", form));
+        }
         if let Some(dialog) = self.session.take_file_dialog() {
             return Some(dialog);
+        }
+        if let Some(topmost) = self.session.take_window_topmost() {
+            return Some(("runtime_window_on_top", u8::from(topmost).to_string()));
         }
         if let Some(cursor) = self.session.take_cursor_request() {
             return Some(cursor);
@@ -214,6 +223,10 @@ impl EmbeddedGame {
                 initial
             ),
         ))
+    }
+    pub fn answer_form(&mut self, response: &str) {
+        self.session.answer_native_form(response);
+        self.wake = Some(Instant::now());
     }
     pub fn answer_export(&mut self, value: &str) {
         let path = Path::new(value);

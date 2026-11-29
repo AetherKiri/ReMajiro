@@ -9,6 +9,9 @@ pub struct DesktopServices {
     pub clipboard_revision: fn() -> i64,
     pub clipboard_read: fn() -> String,
     pub clipboard_write: fn(&str),
+    pub font_families: fn(bool, u16) -> Vec<String>,
+    pub font_path: fn(&str) -> Option<std::path::PathBuf>,
+    pub display_modes: fn() -> Vec<(i32, i32, i32)>,
     pub double_click_ms: fn() -> u32,
     pub system_locale: fn() -> u32,
 }

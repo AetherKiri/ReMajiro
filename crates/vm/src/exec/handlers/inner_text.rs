@@ -7,7 +7,7 @@ pub(super) const HASHES: &[u32] = &[
     0xB5A1E3C9, 0x5B87A41D, 0x30FA2A29, 0x5C9ED743, 0xD4066E31, 0x4133D7A9, 0xF1F8A206,
     0x82FD765B, 0x2CB1BC41, 0x6621F84D, 0x88B4B26C, 0xB0CE081A, 0x507F22C6, 0x824D124F,
     0x25D92502, 0xBBF35806, 0x8CFC4573, 0xC32E286F, 0xBA81EF8D, 0x32D0236C,
-    0x877445CE, 0x0C6D0129, 0x6E080825, 0x728876A3, 0x3F401BBD, 0x8D8D8817, 0xE6A97E70,
+    0x321717D1, 0x877445CE, 0x0C6D0129, 0x6E080825, 0x728876A3, 0x3F401BBD, 0x8D8D8817, 0xE6A97E70,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_text<H: Host>(
@@ -19,8 +19,9 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
-            0x877445CE => {
-                host.load_font(arg_from_top(args, count, 0).and_then(Value::as_str_bytes).unwrap_or_default());
+            0x321717D1 | 0x877445CE => {
+                let name = arg_from_top(args, count, 0).and_then(Value::as_str_bytes).unwrap_or_default();
+                if hash == 0x321717D1 { host.register_font_name(name); } else { host.load_font(name); }
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

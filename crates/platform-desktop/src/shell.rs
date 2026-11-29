@@ -16,6 +16,34 @@ mod macos {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::NSString;
 
+    fn display_modes() -> Vec<(i32, i32, i32)> {
+        use core_foundation::{
+            array::{CFArray, CFArrayRef},
+            base::{CFType, CFTypeRef, TCFType},
+            dictionary::CFDictionaryRef,
+        };
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGMainDisplayID() -> u32;
+            fn CGDisplayCopyAllDisplayModes(display: u32, options: CFDictionaryRef) -> CFArrayRef;
+            fn CGDisplayModeGetWidth(mode: CFTypeRef) -> usize;
+            fn CGDisplayModeGetHeight(mode: CFTypeRef) -> usize;
+            fn CGDisplayModeGetRefreshRate(mode: CFTypeRef) -> f64;
+        }
+        let raw = unsafe { CGDisplayCopyAllDisplayModes(CGMainDisplayID(), std::ptr::null()) };
+        if raw.is_null() { return Vec::new(); }
+        let modes: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(raw) };
+        // The array owns each mode. Read its fields while the array is alive.
+        let mut sizes: Vec<_> = modes.iter().map(|mode| unsafe {
+            let mode = mode.as_CFTypeRef();
+            (CGDisplayModeGetWidth(mode) as i32, CGDisplayModeGetHeight(mode) as i32,
+             CGDisplayModeGetRefreshRate(mode).round() as i32)
+        }).collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        sizes
+    }
+
     pub(super) fn services() -> engine::platform_services::DesktopServices {
         engine::platform_services::DesktopServices {
             clipboard_revision: || unsafe { NSPasteboard::generalPasteboard().changeCount() as i64 },
@@ -28,6 +56,9 @@ mod macos {
                 board.clearContents();
                 board.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
             },
+            font_families: crate::fonts_macos::families,
+            font_path: crate::fonts_macos::path,
+            display_modes,
             double_click_ms: || unsafe { (objc2_app_kit::NSEvent::doubleClickInterval() * 1000.0).round() as u32 },
             system_locale: || unsafe {
                 let locale = CFLocaleCopyCurrent();

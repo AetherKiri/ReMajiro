@@ -311,6 +311,7 @@ pub struct EngineHost {
     input_dialog: Option<(String,String)>,
     forward_message_boxes: bool,
     message_box: Option<(u32, String)>,
+    forms: forms::Forms,
     waiting_message: bool,
     message_result: Option<bool>,
     file_dialog: Option<(&'static str, String)>,
@@ -393,7 +394,6 @@ pub struct EngineHost {
     cursor_inside: bool,
     pending_cursor_warp: Option<(i32, i32)>,
     pending_cursor_image: Option<PathBuf>,
-    pending_window_focus: bool,
     clipboard_revision: i64,
     saved_mouse_pos_before_warp: Option<(i32, i32)>,
     cursor_visible: bool,
@@ -489,7 +489,7 @@ impl EngineHost {
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.input_dialog.take() }
     pub fn forward_message_boxes(&mut self) { self.forward_message_boxes = true; }
     pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.message_box.take() }
-    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message || self.waiting_export }
+    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message || self.waiting_export || self.forms.waiting }
     pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.file_dialog.take() }
     #[cfg(not(target_arch = "wasm32"))]
     fn choose_file(&mut self, operation: &'static str, suggested_name: String) -> Option<Option<PathBuf>> {
@@ -607,6 +607,7 @@ impl EngineHost {
             input_dialog: None,
             forward_message_boxes: false,
             message_box: None,
+            forms: Default::default(),
             waiting_message: false,
             message_result: None,
             file_dialog: None,
@@ -686,7 +687,6 @@ impl EngineHost {
             cursor_inside: false,
             pending_cursor_warp: None,
             pending_cursor_image: None,
-            pending_window_focus: false,
             clipboard_revision: crate::platform_services::desktop().map_or(0, |os| (os.clipboard_revision)()),
             saved_mouse_pos_before_warp: None,
             cursor_visible: true,
@@ -2432,6 +2432,7 @@ use pixel_ops::{
 mod adapter;
 mod clock;
 mod file_host;
+mod forms;
 mod frame;
 mod input;
 mod mouse_capture;

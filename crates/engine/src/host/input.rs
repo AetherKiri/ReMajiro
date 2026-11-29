@@ -65,10 +65,8 @@ impl EngineHost {
         self.pending_cursor_warp.take()
     }
     pub fn take_cursor_request(&mut self) -> Option<(&'static str, String)> {
-        if let Some(path) = self.pending_cursor_image.take() {
-            return Some(("majiro_cursor_image", path.to_string_lossy().into_owned()));
-        }
-        std::mem::take(&mut self.pending_window_focus).then(|| ("majiro_window_focus", String::new()))
+        self.pending_cursor_image.take()
+            .map(|path| ("majiro_cursor_image", path.to_string_lossy().into_owned()))
     }
     pub fn take_cursor_visibility(&mut self) -> Option<bool> {
         self.cursor_visibility_dirty

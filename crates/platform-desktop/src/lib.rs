@@ -7,3 +7,6 @@ pub fn install() {
     movie::install();
     shell::install();
 }
+
+#[cfg(target_os = "macos")]
+mod fonts_macos;

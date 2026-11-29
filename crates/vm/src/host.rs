@@ -20,6 +20,12 @@ pub enum PointerButton {
     Middle,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsDialog {
+    All,
+    Speed,
+    Volume,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextRenderInfo {
     pub page: u32,
     pub rect: [i32; 4],
@@ -619,7 +625,6 @@ pub trait Host {
     }
     fn change_cursor(&mut self, _name: &[u8]) {}
     fn voice_file_exists(&mut self, name: &[u8]) -> bool { self.voice_check_file(name) != 0 }
-    fn focus_window(&mut self) {}
     fn write_picture_cache(&mut self, _page: u32, _name: &[u8]) {}
     fn clipboard_read(&mut self) -> Vec<u8> { vec![0] }
     fn clipboard_write(&mut self, _text: &[u8]) {}
@@ -658,8 +663,9 @@ pub trait Host {
         Vec::new()
     }
     fn set_selected_font_face(&mut self, _face: &[u8], _mode: i32) {}
-    fn select_font_face(&mut self, current: &[u8], _mode: i32) -> Vec<u8> {
-        current.to_vec()
+    fn register_font_name(&mut self, _name: &[u8]) {}
+    fn select_font_face(&mut self, current: &[u8], _mode: i32) -> Option<Vec<u8>> {
+        Some(current.to_vec())
     }
     fn message_box(&mut self, _style: u32, message: &[u8]) -> Option<bool> {
         eprintln!("[SYS] message_box {:?}", String::from_utf8_lossy(message));
@@ -680,6 +686,7 @@ pub trait Host {
     fn config_load_string(&mut self, _name: &[u8], default: &[u8]) -> Vec<u8> {
         default.to_vec()
     }
+    fn settings_dialog(&mut self, _dialog: SettingsDialog) -> bool { true }
     fn config_store_string(&mut self, _name: &[u8], _value: &[u8]) {}
     fn config_store(&mut self, _name: &[u8], _value: i32) {}
     fn set_sound_master_volume(&mut self, _value: i32) {}

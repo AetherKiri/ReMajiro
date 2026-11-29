@@ -34,12 +34,14 @@ impl crate::exec::Vm {
                 self.stack.push(value);
                 Some(Ok(InnerOutcome::Normal))
             }
-            0xDECB9C75 | 0xC46925CF => {
-                if hash == 0xDECB9C75 {
-                    host.change_cursor(top_str(args, count, 0));
-                } else {
-                    host.focus_window();
-                }
+            0xDECB9C75 => {
+                host.change_cursor(top_str(args, count, 0));
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xC46925CF => {
+                // This restores a previously bound external editor HWND. An
+                // embedded session has no external editor window by default.
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

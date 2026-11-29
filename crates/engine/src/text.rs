@@ -373,6 +373,9 @@ impl TextRenderer {
             glyph_cache: HashMap::new(),
         }
     }
+    pub(crate) fn has_registered_face(&self, name: &str) -> bool {
+        self.registered_faces.contains_key(&name.to_ascii_lowercase())
+    }
     pub fn register_font(&mut self, bytes: &[u8]) -> bool {
         use ttf_parser::{name_id, Face};
         let mut loaded = false;

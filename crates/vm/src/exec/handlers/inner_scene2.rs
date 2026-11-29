@@ -25,6 +25,7 @@ pub(super) const HASHES: &[u32] = &[
     0x95FF28F2, 0xDD2056F6, 0x221C2CC2, 0x42D7C922, 0x4D849AA6, 0xC438BA98, 0xDACA10AF,
     0xE3605CFA, 0x9A1ACECA, 0xCD290AEF, 0x4D2D4277, 0x4B306C5C, 0x81CE0485, 0x8C7F4C1E,
     0x9EF1DDC3, 0xBC42CA9A, 0xC102BCC3, 0xC68C011A, 0xF3D276F1, 0xFAC4F361,
+    0x4EA2D1FC, 0xE90E0A19, 0x978047DB,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_scene2<H: Host>(
@@ -249,6 +250,19 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(self.has_readmark_script(&requested) as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
+            0x4EA2D1FC | 0xE90E0A19 | 0x978047DB => {
+                use crate::host::SettingsDialog;
+                let dialog = match hash {
+                    0xE90E0A19 => SettingsDialog::Speed,
+                    0x978047DB => SettingsDialog::Volume,
+                    _ => SettingsDialog::All,
+                };
+                if !host.settings_dialog(dialog) {
+                    return Some(Ok(InnerOutcome::Waiting));
+                }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x95FF28F2 => {
                 let current = args
                     .last()
@@ -259,7 +273,9 @@ impl crate::exec::Vm {
                     .get(count.saturating_sub(2))
                     .and_then(Value::as_int)
                     .unwrap_or(0);
-                let selected = host.select_font_face(current, mode);
+                let Some(selected) = host.select_font_face(current, mode) else {
+                    return Some(Ok(InnerOutcome::Waiting));
+                };
                 host.set_selected_font_face(&selected, mode);
                 self.stack.push(Value::string(selected));
                 Some(Ok(InnerOutcome::Normal))
