@@ -679,6 +679,9 @@ pub trait Host {
         eprintln!("[SYS] message_box {:?}", String::from_utf8_lossy(message));
         Some(false)
     }
+    fn native_message_box(&mut self, style: u32, message: &str) -> Option<bool> {
+        self.message_box(style, &encoding_rs::SHIFT_JIS.encode(message).0)
+    }
     fn set_native_mode_flags(&mut self, bits: u8, special: bool) {
         eprintln!("[SYS] native_mode bits={bits:03b} special={special}");
     }

@@ -61,10 +61,10 @@ impl crate::exec::Vm {
             0xF430015B => {
                 // The original blocks script execution until its external verifier
                 // succeeds. Missing verification must never advance the script.
-                if host.message_box(0x10, b"This edition requires the original Windows checker.exe to verify the installation.").is_none() {
-                    return Some(Ok(InnerOutcome::Waiting));
+                match host.native_message_box(0x40015, "ディスク認証エラー") {
+                    Some(false) => Some(Err(crate::VmError::HostQuit)),
+                    Some(true) | None => Some(Ok(InnerOutcome::Waiting)),
                 }
-                Some(Err(crate::VmError::HostQuit))
             }
             0x9AF10167 => {
                 let args = super::helpers::InnerArgs::new(args, count);

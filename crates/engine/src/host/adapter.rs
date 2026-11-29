@@ -47,14 +47,17 @@ impl Host for EngineHost {
     fn license_status(&mut self, name: &[u8]) -> i32 { self.license_service.status(name) }
     fn menu_notice(&mut self, message:&str) { self.show_menu_notice(message); }
     fn message_box(&mut self, style: u32, message: &[u8]) -> Option<bool> {
-        if let Some(accepted) = self.message_result.take() { return Some(accepted); }
         let raw = message.split(|&b| b == 0).next().unwrap_or_default();
         let message = self.text_renderer.encoding.decode(raw).0.into_owned();
+        self.native_message_box(style, &message)
+    }
+    fn native_message_box(&mut self, style: u32, message: &str) -> Option<bool> {
+        if let Some(accepted) = self.message_result.take() { return Some(accepted); }
         if !self.forward_message_boxes {
-            return Some(crate::platform_services::message_box(style, &message));
+            return Some(crate::platform_services::message_box(style, message));
         }
         if !self.waiting_message {
-            self.message_box = Some((style, message));
+            self.message_box = Some((style, message.to_owned()));
             self.waiting_message = true;
         }
         None
