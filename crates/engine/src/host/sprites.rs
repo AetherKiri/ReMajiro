@@ -240,7 +240,7 @@ impl EngineHost {
                 || self.sprite_ymodifies.contains_key(handle))
                 && (rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0);
             let (paste_page, source_rect, paste_position, use_source_alpha) = if transformed {
-                let Some(transformed_page) = rasterize_transformed_sprite(
+                let Some((transformed_page, position)) = rasterize_transformed_sprite(
                     source_page,
                     source_x as i32,
                     source_y as i32,
@@ -249,15 +249,12 @@ impl EngineHost {
                     rotation_degrees,
                     scale_x,
                     scale_y,
-                    self.internal_w,
-                    self.internal_h,
+                    (self.internal_w, self.internal_h),
+                    &destination,
+                    |w, h| (anchor.0.saturating_sub(w / 2), anchor.1.saturating_sub(h / 2)),
                 ) else {
                     continue;
                 };
-                let position = (
-                    anchor.0 - transformed_page.width as i32 / 2,
-                    anchor.1 - transformed_page.height as i32 / 2,
-                );
                 let rect = (
                     0,
                     0,
@@ -380,7 +377,7 @@ impl EngineHost {
             && (rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0);
         let anchor = position.or(sp.position).unwrap_or((100_000, 100_000));
         let (paste_page, source_rect, paste_position, use_source_alpha) = if transformed {
-            let transformed_page = rasterize_transformed_sprite(
+            let (transformed_page, position) = rasterize_transformed_sprite(
                 &source_page,
                 source_x as i32,
                 source_y as i32,
@@ -389,18 +386,17 @@ impl EngineHost {
                 rotation_degrees,
                 scale_x,
                 scale_y,
-                self.internal_w,
-                self.internal_h,
+                (self.internal_w, self.internal_h),
+                self.pages.get(&base_page_handle(dst_page))?,
+                |w, h| (anchor.0.saturating_sub(w / 2), anchor.1.saturating_sub(h / 2)),
             )?;
-            let x = anchor.0 - transformed_page.width as i32 / 2;
-            let y = anchor.1 - transformed_page.height as i32 / 2;
             let rect = (
                 0,
                 0,
                 transformed_page.width as i32,
                 transformed_page.height as i32,
             );
-            (transformed_page, rect, (x, y), true)
+            (transformed_page, rect, position, true)
         } else {
             let position = if sp.overlay {
                 (anchor.0 - source_width as i32 / 2, anchor.1 - source_height as i32 / 2)
@@ -1299,7 +1295,7 @@ pub(super) fn compose_presented_scene_snapshot(
         let transformed = quad.rotation_degrees != 0.0 || quad.scale_x != 1.0
             || quad.scale_y != 1.0;
         let (paste_page, paste_rect, paste_position, source_has_alpha) = if transformed {
-            let Some(page) = rasterize_transformed_sprite(
+            let Some((page, position)) = rasterize_transformed_sprite(
                 source_page,
                 source_rect.0,
                 source_rect.1,
@@ -1308,24 +1304,17 @@ pub(super) fn compose_presented_scene_snapshot(
                 quad.rotation_degrees,
                 quad.scale_x,
                 quad.scale_y,
-                internal_w,
-                internal_h,
+                (internal_w, internal_h),
+                &destination,
+                |w, h| (
+                    (quad.x + quad.width * 0.5 - w as f32 * 0.5).round() as i32,
+                    (quad.y + quad.height * 0.5 - h as f32 * 0.5).round() as i32,
+                ),
             ) else {
                 continue;
             };
-            let width = page.width as i32;
-            let height = page.height as i32;
-            let centre_x = quad.x + quad.width * 0.5;
-            let centre_y = quad.y + quad.height * 0.5;
-            (
-                page,
-                (0, 0, width, height),
-                (
-                    (centre_x - width as f32 * 0.5).round() as i32,
-                    (centre_y - height as f32 * 0.5).round() as i32,
-                ),
-                true,
-            )
+            let rect = (0, 0, page.width as i32, page.height as i32);
+            (page, rect, position, true)
         } else {
             (
                 source_page.clone(),
@@ -1405,9 +1394,10 @@ fn rasterize_transformed_sprite(
     rotation_degrees: f32,
     scale_x: f32,
     scale_y: f32,
-    clip_w: u32,
-    clip_h: u32,
-) -> Option<Page> {
+    screen_size: (u32, u32),
+    destination: &Page,
+    position: impl FnOnce(i32, i32) -> (i32, i32),
+) -> Option<(Page, (i32, i32))> {
     if source_width <= 0 || source_height <= 0 || !rotation_degrees.is_finite()
         || !scale_x.is_finite() || !scale_y.is_finite()
         || f64::from(scale_x).abs() <= 0.002 || f64::from(scale_y).abs() <= 0.002
@@ -1425,14 +1415,30 @@ fn rasterize_transformed_sprite(
     if transformed_width < 1.0 || transformed_height < 1.0 {
         return None;
     }
-    let width = transformed_width.min(f64::from(clip_w)) as u32;
-    let height = transformed_height.min(f64::from(clip_h)) as u32;
+    let full_width = transformed_width.min(f64::from(screen_size.0)) as i32;
+    let full_height = transformed_height.min(f64::from(screen_size.1)) as i32;
+    let (x, y) = position(full_width, full_height);
+    let mut left = x.max(0);
+    let mut top = y.max(0);
+    let mut right = x.saturating_add(full_width).min(destination.width as i32);
+    let mut bottom = y.saturating_add(full_height).min(destination.height as i32);
+    if right <= left || bottom <= top { return None; }
+    // Color operations such as multiply can use transparent border pixels.
+    // Keep their complete raster, including when all sampled pixels are offscreen.
+    if matches!(source.draw_mode, 1 | 3 | 4) {
+        left = x;
+        top = y;
+        right = x.saturating_add(full_width);
+        bottom = y.saturating_add(full_height);
+    }
+    let width = (right - left) as u32;
+    let height = (bottom - top) as u32;
     let byte_len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
     let mut transformed = Page {
         width,
         height,
         pixels: Arc::new(vec![0; byte_len]),
-        presentation_seed: Arc::new(vec![0; byte_len]),
+        presentation_seed: Arc::default(),
         presentation: None,
         indexed_samples: None,
         indexed_palette: None,
@@ -1447,10 +1453,10 @@ fn rasterize_transformed_sprite(
         source_y,
         source_width,
         source_height,
-        0,
-        0,
-        width as i32,
-        height as i32,
+        x - left,
+        y - top,
+        full_width,
+        full_height,
         rotation_degrees,
         scale_x,
         scale_y,
@@ -1458,7 +1464,7 @@ fn rasterize_transformed_sprite(
         true,
     );
     transformed.presentation_seed = transformed.pixels.clone();
-    changed.then_some(transformed)
+    changed.then_some((transformed, (left, top)))
 }
 fn native_sprite_query_position(sprite: &Sprite) -> Option<(i32, i32)> {
     match sprite.position_animation.as_ref() {
