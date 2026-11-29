@@ -459,6 +459,10 @@ impl TextRenderer {
     pub fn cursor(&self) -> (i32, i32) {
         (self.dialogue.x, self.dialogue.y)
     }
+    pub(crate) fn relative_cursor(&self) -> (i32, i32) {
+        (self.dialogue.x.wrapping_sub(self.dialogue.base_x),
+         self.dialogue.y.wrapping_sub(self.dialogue.base_y))
+    }
     pub fn last_ink_bounds(&self) -> Option<(i32, i32, i32, i32)> {
         self.dialogue.last_ink_bounds
     }

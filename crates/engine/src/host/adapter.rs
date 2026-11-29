@@ -1833,6 +1833,9 @@ impl Host for EngineHost {
     fn text_line_height(&mut self) -> i32 {
         self.text_line_height_impl()
     }
+    fn relative_text_cursor(&self) -> (i32, i32) {
+        self.text_renderer.relative_cursor()
+    }
     fn get_text_pos_x(&mut self) -> i32 {
         self.get_text_pos_x_impl()
     }

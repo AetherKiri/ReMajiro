@@ -1013,6 +1013,7 @@ pub trait Host {
     fn get_alfapage(&mut self, _scene_or_page: u32) -> u32 {
         0
     }
+    fn relative_text_cursor(&self) -> (i32, i32) { (0, 0) }
     fn get_text_pos_x(&mut self) -> i32 {
         0
     }
