@@ -480,12 +480,17 @@ impl EngineHost {
                 )
             }
         };
-        if changed {
-            self.mark_page_dirty(dst_page);
-            self.refresh_alpha_links(dst_page);
-        }
         if !changed {
             return None;
+        }
+        if destination.indexed_samples.is_some() {
+            self.mark_page_dirty(dst_page);
+            self.refresh_alpha_links(dst_page);
+        } else {
+            let (x, y) = paste_position;
+            let (_, _, width, height) = source_rect;
+            self.mark_page_dirty_rect(dst_page, x, y, width, height);
+            self.refresh_alpha_links_rect(dst_page, x, y, width, height);
         }
         if transformed && matches!(paste_page.draw_mode, 1 | 3 | 4) {
             return None;

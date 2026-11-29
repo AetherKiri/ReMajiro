@@ -1100,92 +1100,53 @@ pub(super) fn blend_page_region_over(
     use_source_alpha: bool,
     destination_has_alpha: bool,
 ) -> bool {
-    if width <= 0 || height <= 0 {
+    let Some((sx, sy, dx, dy, width, height)) =
+        clipped_copy_rects(src, dst, src_x, src_y, width, height, dst_x, dst_y)
+    else {
         return false;
-    }
-    let (mut sx, mut sy, mut dx, mut dy) = (
-        src_x as i64,
-        src_y as i64,
-        dst_x as i64,
-        dst_y as i64,
-    );
-    let (mut w, mut h) = (width as i64, height as i64);
-    if sx < 0 {
-        let clipped = -sx;
-        sx = 0;
-        dx += clipped;
-        w -= clipped;
-    }
-    if sy < 0 {
-        let clipped = -sy;
-        sy = 0;
-        dy += clipped;
-        h -= clipped;
-    }
-    if dx < 0 {
-        let clipped = -dx;
-        dx = 0;
-        sx += clipped;
-        w -= clipped;
-    }
-    if dy < 0 {
-        let clipped = -dy;
-        dy = 0;
-        sy += clipped;
-        h -= clipped;
-    }
-    w = w.min(src.width as i64 - sx).min(dst.width as i64 - dx);
-    h = h.min(src.height as i64 - sy).min(dst.height as i64 - dy);
-    if w <= 0 || h <= 0 {
-        return false;
-    }
+    };
     let src_stride = src.width as usize * 4;
     let dst_stride = dst.width as usize * 4;
     let dst_pixels = Arc::make_mut(&mut dst.pixels);
+    let global_anti = 255 - u16::from(opacity);
     let mut changed = false;
-    for row in 0..h as usize {
-        for column in 0..w as usize {
-            let source = (sy as usize + row) * src_stride + (sx as usize + column) * 4;
-            let target = (dy as usize + row) * dst_stride + (dx as usize + column) * 4;
-            let global_anti = 255_u16 - u16::from(opacity);
-            let source_anti = 255_u16 - u16::from(src.pixels[source + 3]);
-            let blend_anti = if use_source_alpha {
-                global_anti + source_anti + 1
-            } else if global_anti == 0 {
-                1
-            } else {
-                global_anti + 1
-            };
-            let color_visible = !use_source_alpha || blend_anti < 255;
-            if color_visible {
-                for channel in 0..3 {
-                    dst_pixels[target + channel] = if use_source_alpha && blend_anti <= 2
-                    {
-                        src.pixels[source + channel]
-                    } else {
-                        let source_weight = 257 - blend_anti;
-                        ((blend_anti * u16::from(dst_pixels[target + channel])
-                            + source_weight * u16::from(src.pixels[source + channel]))
-                            >> 8) as u8
-                    };
+    for row in 0..height {
+        let src_start = (sy + row) * src_stride + sx * 4;
+        let dst_start = (dy + row) * dst_stride + dx * 4;
+        let source = &src.pixels[src_start..src_start + width * 4];
+        let target = &mut dst_pixels[dst_start..dst_start + width * 4];
+        let pixels = target.chunks_exact_mut(4).zip(source.chunks_exact(4));
+        if !use_source_alpha && opacity == 255 {
+            for (dst, src) in pixels {
+                dst.copy_from_slice(&[src[0], src[1], src[2], 255]);
+            }
+            changed = true;
+            continue;
+        }
+        for (dst, src) in pixels {
+            let source_anti = 255 - u16::from(src[3]);
+            let blend_anti = global_anti + 1 + if use_source_alpha { source_anti } else { 0 };
+            let visible = !use_source_alpha || blend_anti < 255;
+            if visible {
+                if use_source_alpha && blend_anti <= 2 {
+                    dst[..3].copy_from_slice(&src[..3]);
+                } else {
+                    let weight = 257 - blend_anti;
+                    for channel in 0..3 {
+                        dst[channel] = ((blend_anti * u16::from(dst[channel])
+                            + weight * u16::from(src[channel])) >> 8) as u8;
+                    }
                 }
+                changed = true;
             }
             if destination_has_alpha {
-                let destination_anti = 255_u16 - u16::from(dst_pixels[target + 3]);
-                let output_anti = if use_source_alpha {
-                    (destination_anti * (source_anti + 1)) >> 8
-                } else if global_anti == 0 {
-                    0
-                } else {
-                    (destination_anti * global_anti) >> 8
-                };
-                let output_alpha = (255 - output_anti) as u8;
-                changed |= output_alpha != dst_pixels[target + 3];
-                dst_pixels[target + 3] = output_alpha;
-            } else if color_visible {
-                dst_pixels[target + 3] = 255;
+                let previous = dst[3];
+                let anti = if use_source_alpha { source_anti + 1 } else { global_anti };
+                dst[3] = (255 - ((255 - u16::from(previous)) * anti >> 8)) as u8;
+                changed |= dst[3] != previous;
+            } else if visible {
+                dst[3] = 255;
             }
-            changed |= color_visible;
         }
     }
     changed

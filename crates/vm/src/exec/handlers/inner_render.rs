@@ -239,6 +239,9 @@ impl crate::exec::Vm {
                     .get(count.saturating_sub(2))
                     .and_then(|v| v.as_str_bytes())
                     .unwrap_or(&[]);
+                if !host.prepare_page_file(filename, dst_page != 0) {
+                    return Some(Ok(InnerOutcome::AwaitResource));
+                }
                 let dst_x = if count >= 3 {
                     arg_int_from_top(args, count, 2)
                 } else {
@@ -273,6 +276,9 @@ impl crate::exec::Vm {
                     .get(count.saturating_sub(1))
                     .and_then(|v| v.as_str_bytes())
                     .unwrap_or(&[]);
+                if !host.prepare_page_file(filename, true) {
+                    return Some(Ok(InnerOutcome::AwaitResource));
+                }
                 let handle = host.sprite_create_file_raw(count, args);
                 if hash == 0xCD71FE7A {
                     host.sprite_mark_overlay(handle);
@@ -396,30 +402,20 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(page as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0x539B07BC => {
+            0x539B07BC | 0xCE94E6CA => {
                 let filename = args
                     .get(count.saturating_sub(1))
                     .and_then(|v| v.as_str_bytes())
                     .unwrap_or(&[]);
-                let width = host.pic_get_width(filename);
-                eprintln!(
-                    "[GFX] pic_get_width {:?} -> {}", String::from_utf8_lossy(filename),
-                    width
-                );
-                self.stack.push(Value::int(width));
-                Some(Ok(InnerOutcome::Normal))
-            }
-            0xCE94E6CA => {
-                let filename = args
-                    .get(count.saturating_sub(1))
-                    .and_then(|v| v.as_str_bytes())
-                    .unwrap_or(&[]);
-                let height = host.pic_get_height(filename);
-                eprintln!(
-                    "[GFX] pic_get_height {:?} -> {}", String::from_utf8_lossy(filename),
-                    height
-                );
-                self.stack.push(Value::int(height));
+                if !host.prepare_page_file(filename, false) {
+                    return Some(Ok(InnerOutcome::AwaitResource));
+                }
+                let length = if hash == 0x539B07BC {
+                    host.pic_get_width(filename)
+                } else {
+                    host.pic_get_height(filename)
+                };
+                self.stack.push(Value::int(length));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x70612DB5 => {
