@@ -441,7 +441,10 @@ impl GameSession {
                 self.loop_diag.submits = self.loop_diag.submits.wrapping_add(1);
                 let submit_started = engine::Instant::now();
                 self.renderer.record_runtime_cpu(runtime_cpu);
-                self.renderer.submit_frame(frame);
+                if self.renderer.needs_present(&frame) {
+                    self.renderer.submit_frame(frame);
+                    outcome.present_submitted = true;
+                }
                 if post_load_refresh_due {
                     self.post_load_refresh_pending = false;
                     eprintln!("[SAVE] post-restore display refresh submitted");
@@ -450,7 +453,6 @@ impl GameSession {
                     .loop_diag
                     .submit_us
                     .wrapping_add(submit_started.elapsed().as_micros());
-                outcome.present_submitted = true;
             }
         }
         if consume_scheduler_input_boundary
@@ -496,8 +498,11 @@ impl GameSession {
     }
     pub fn pause_movies(&mut self, paused: bool) { self.host.pause_movies(paused); }
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.host.take_input_dialog() }
+    pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.host.take_message_box() }
+    pub fn answer_message_box(&mut self, accept: bool) { self.host.answer_message_box(accept); }
     pub fn awaiting_input_dialog(&self) -> bool { self.host.awaiting_input_dialog() }
     pub fn answer_input_dialog(&mut self, text: &str) { self.host.answer_input_dialog(text); }
+    pub fn host(&self) -> &EngineHost { &self.host }
     pub fn debug_state(&self) -> (String, String) {
         (self.vm.frame_probe_summary(), self.host.frame_probe_summary())
     }

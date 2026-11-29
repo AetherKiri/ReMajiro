@@ -540,7 +540,9 @@ impl EngineHost {
         };
         if changed {
             self.mark_page_dirty_rect(dst_base, dst_x, dst_y, w, h);
-            if self.alpha_bindings.contains_key(&dst_base) {
+            if dst_is_indexed {
+                self.refresh_alpha_links_rect(dst_base, dst_x, dst_y, w, h);
+            } else if self.alpha_bindings.contains_key(&dst_base) {
                 let _ = self
                     .sync_bound_alpha_from_color_rect(dst_base, dst_x, dst_y, w, h);
             }

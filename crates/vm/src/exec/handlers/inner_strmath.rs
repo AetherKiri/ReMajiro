@@ -4,6 +4,8 @@ use crate::value::Value;
 use super::helpers::{decode_sjis_lossy, sjis_mbsicmp, utf8_override_text, InnerArgs};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x3A49E325, 0xAAB68E6D, 0x7FCF3C82, 0xE2413EF9, 0x5BBAE511,
+    0xBDAA8E96, 0x46B18379, 0xCB8AB2A3, 0x5C823701,
     0x00D696CC, 0x05EA6E4D, 0x06906970, 0x109CA5DB, 0x12877048, 0x134D5585, 0x1F57B724,
     0x25401A1F, 0x266A3C79, 0x3D053317, 0x3FE05B39, 0x45815F6D, 0x4694366A, 0x4F62152A,
     0x54EF8174, 0x69DB4512, 0x6CFC884A, 0x6F769889, 0x8AEF9167, 0x924EE3EB, 0x959B0A16,
@@ -56,6 +58,47 @@ impl crate::exec::Vm {
                     .unwrap_or(&[]);
                 self.stack
                     .push(Value::int(crate::formats_crc32(&mbcs_tolower(src)) as i32));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x3A49E325 | 0xAAB68E6D => {
+                let tag = if hash == 0xAAB68E6D { crate::value::TAG_FIXED_INT_ARRAY } else { crate::value::TAG_INT_ARRAY };
+                self.stack.push(Value::numeric_array(1, [1; 3], tag));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x7FCF3C82 | 0xE2413EF9 | 0x5BBAE511 => {
+                let mut array = args.last().cloned().unwrap_or_else(Value::null);
+                array.scope = crate::value::Scope::Stack;
+                if let Some(data) = array.data.as_mut() {
+                    std::rc::Rc::make_mut(data);
+                }
+                self.stack.push(array);
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xBDAA8E96 => {
+                let degrees = args.last().and_then(Value::as_float).unwrap_or(0.0);
+                self.stack.push(Value::float((f64::from(degrees).to_radians().tan()) as f32));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x46B18379 => {
+                let mut value = msvc_rand(&mut self.rng_state);
+                while value == 32767 { value = msvc_rand(&mut self.rng_state); }
+                self.stack.push(Value::float(32767.0 / value as f32));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xCB8AB2A3 => {
+                let mut bytes = Vec::new();
+                for arg in args.iter().rev().take(count) {
+                    bytes.extend(arg.bits.to_le_bytes().into_iter().take_while(|&b| b != 0));
+                }
+                bytes.truncate(2047);
+                bytes.push(0);
+                self.stack.push(Value::string(bytes));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x5C823701 => {
+                let left = args.get(top(1)).and_then(Value::as_str_bytes).map(cstr_bytes).unwrap_or_default();
+                let right = args.last().and_then(Value::as_str_bytes).map(cstr_bytes).unwrap_or_default();
+                self.stack.push(Value::int(left.cmp(right) as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x45815F6D => {

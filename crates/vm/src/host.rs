@@ -57,6 +57,12 @@ pub struct HotspotEvent {
     pub callback_hash: u32,
     pub args: Vec<i32>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TableCopyMode {
+    Alpha,
+    Outline,
+}
+
 pub trait Host {
     /// Returns the user's input when the native string dialog has closed.
     /// Pending dialogs retain the instruction and its original stack arguments.
@@ -125,6 +131,10 @@ pub trait Host {
     fn sprite_xmodify_set(&mut self, _sprite: u32, _target: f32, _duration_ms: i32) {}
     fn sprite_ymodify_define(&mut self, _sprite: u32, _keyframes: &[(f32, i32)]) {}
     fn sprite_ymodify_set(&mut self, _sprite: u32, _target: f32, _duration_ms: i32) {}
+    fn table_copy(
+        &mut self, _mode: TableCopyMode, _source: u32, _rect: [i32; 4],
+        _destination: u32, _position: [i32; 2], _mask: u32, _table: &[u32; 256],
+    ) {}
     fn make_alfa_table(
         &mut self,
         _source_page: u32,
@@ -638,11 +648,9 @@ pub trait Host {
     fn select_font_face(&mut self, current: &[u8], _mode: i32) -> Vec<u8> {
         current.to_vec()
     }
-    fn confirm_yes_no(&mut self, _message: &[u8]) -> bool {
-        false
-    }
-    fn show_message_ok(&mut self, message: &[u8]) {
-        eprintln!("[SYS] message_ok {:?}", String::from_utf8_lossy(message));
+    fn message_box(&mut self, _style: u32, message: &[u8]) -> Option<bool> {
+        eprintln!("[SYS] message_box {:?}", String::from_utf8_lossy(message));
+        Some(false)
     }
     fn set_native_mode_flags(&mut self, bits: u8, special: bool) {
         eprintln!("[SYS] native_mode bits={bits:03b} special={special}");
@@ -656,6 +664,10 @@ pub trait Host {
     fn music_get_status(&mut self) -> i32 {
         0
     }
+    fn config_load_string(&mut self, _name: &[u8], default: &[u8]) -> Vec<u8> {
+        default.to_vec()
+    }
+    fn config_store_string(&mut self, _name: &[u8], _value: &[u8]) {}
     fn config_store(&mut self, _name: &[u8], _value: i32) {}
     fn set_sound_master_volume(&mut self, _value: i32) {}
     fn set_voice_master_volume(&mut self, _value: i32) {}
@@ -1031,6 +1043,11 @@ pub trait Host {
     }
     fn set_font_quality(&mut self, _quality: i32) {}
     fn fontout_stack(&mut self, _context: u32, _push: bool) {}
+    /// Local civil time in the engine's YY/MM/DD HH:MM:SS save-slot format.
+    fn local_time(&mut self) -> Option<String> { None }
+    fn change_archive(&mut self, _filename: &[u8], _register: bool) {}
+    fn sprite_scale(&mut self, _sprite: u32, _horizontal: bool) -> f32 { 1.0 }
+    fn sprite_absolute_alpha(&mut self, _sprite: u32, _keys: &[(i32, i32)], _period: i32) {}
     fn set_font_cache(&mut self, _face: &[u8], _width: i32, _height: i32) {}
     fn text_font_size(&mut self) -> i32 {
         24

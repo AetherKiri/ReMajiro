@@ -1,11 +1,14 @@
 use crate::SystemTime;
 use std::sync::OnceLock;
-type MessageBoxFn = Box<dyn Fn(&str) + Send + Sync>;
+type MessageBoxFn = Box<dyn Fn(u32, &str) -> bool + Send + Sync>;
 type SaveTimeFormatFn = Box<dyn Fn(SystemTime) -> Option<String> + Send + Sync>;
 static MESSAGE_BOX: OnceLock<MessageBoxFn> = OnceLock::new();
 static SAVE_TIME_FORMAT: OnceLock<SaveTimeFormatFn> = OnceLock::new();
 static APP_NAME: OnceLock<String> = OnceLock::new();
-pub fn install_message_box(implementation: MessageBoxFn) {
+pub fn install_message_box(show: Box<dyn Fn(&str) + Send + Sync>) {
+    install_message_choice(Box::new(move |_, message| { show(message); false }));
+}
+pub fn install_message_choice(implementation: MessageBoxFn) {
     let _ = MESSAGE_BOX.set(implementation);
 }
 pub fn install_save_time_formatter(implementation: SaveTimeFormatFn) {
@@ -17,10 +20,10 @@ pub fn install_app_name(name: impl Into<String>) {
 pub fn app_name() -> &'static str {
     APP_NAME.get().map(String::as_str).unwrap_or("owarusekai")
 }
-pub fn message_ok(text: &str) {
+pub fn message_box(style: u32, text: &str) -> bool {
     match MESSAGE_BOX.get() {
-        Some(show) => show(text),
-        None => eprintln!("[SYS] message_ok {text:?}"),
+        Some(show) => show(style, text),
+        None => { eprintln!("[SYS] message_box {text:?}"); false }
     }
 }
 pub fn format_save_last_write_time(modified: SystemTime) -> Option<String> {

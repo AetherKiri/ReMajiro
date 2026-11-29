@@ -1,6 +1,7 @@
 use engine::{installation::Installation, EngineHost, Renderer};
 use shell::{Flow, GameSession};
 use std::{
+    collections::VecDeque,
     fs,
     path::Path,
     time::{Duration, Instant},
@@ -19,6 +20,7 @@ pub struct EmbeddedGame {
     pub title: String,
     wake: Option<Instant>,
     paused: bool,
+    requests: VecDeque<(&'static str, String)>,
 }
 
 fn prepare_savedata(game: &Path, bank: &Path) -> Result<(), String> {
@@ -73,9 +75,14 @@ impl EmbeddedGame {
         let title = install.title(encoding);
         let profile = install.profile;
         let (width, height) = (profile.internal_w, profile.internal_h);
+        platform_desktop::shell::install();
         platform_desktop::audio::install();
         platform_desktop::movie::install();
         let mut host = EngineHost::with_profile(install.vfs, font, None, &profile)?;
+        if std::env::var_os("MAJIRO_RENDER_PROFILE").is_some() {
+            host.enable_render_profiling();
+        }
+        host.forward_message_boxes();
         host.set_text_encoding(encoding)?;
         prepare_savedata(root, bank)?;
         host.set_save_dir(bank);
@@ -105,6 +112,7 @@ impl EmbeddedGame {
             title,
             wake: Some(Instant::now()),
             paused: false,
+            requests: VecDeque::new(),
         })
     }
     pub fn tick(&mut self) {
@@ -119,6 +127,27 @@ impl EmbeddedGame {
         if state.present_submitted {
             self.session.draw();
             self.serial = self.serial.wrapping_add(1).max(1);
+        }
+        if let Some((x, y)) = state.cursor_warp {
+            self.requests.push_back((
+                "runtime_cursor_warp",
+                format!("x={x}&y={y}&width={}&height={}", self.width, self.height),
+            ));
+        }
+        if let Some(visible) = state.cursor_visible {
+            self.requests.push_back((
+                "runtime_cursor_visible",
+                format!("visible={}", u8::from(visible)),
+            ));
+        }
+        if let Some(fullscreen) = state.fullscreen {
+            self.requests.push_back((
+                "runtime_window_mode",
+                if fullscreen { "fullscreen" } else { "windowed" }.into(),
+            ));
+        }
+        if state.exit {
+            self.requests.push_back(("runtime_end", String::new()));
         }
         self.exited = state.exit;
         self.wake = match state.flow {
@@ -147,18 +176,34 @@ impl EmbeddedGame {
     }
     pub fn debug_state(&self) -> String {
         let (vm, host) = self.session.debug_state();
+        let scene = self.session.host().provider_diagnostics();
         serde_json::json!({"engine":"majiro","width":self.width,"height":self.height,
             "frame_serial":self.serial,"exited":self.exited,"input_dialog":self.session.awaiting_input_dialog(),
-            "vm":vm,"host":host}).to_string()
+            "scene":scene,"vm":vm,"host":host}).to_string()
     }
-    pub fn take_dialog(&mut self) -> Option<String> {
+    pub fn take_request(&mut self) -> Option<(&'static str, String)> {
+        if let Some(request) = self.requests.pop_front() {
+            return Some(request);
+        }
+        if let Some((style, message)) = self.session.take_message_box() {
+            let payload =
+                serde_json::json!({"style": style, "title": self.title, "message": message});
+            return Some(("majiro_message", payload.to_string()));
+        }
         let (message, initial) = self.session.take_input_dialog()?;
-        Some(format!(
-            "{}\t{}\t{}",
-            self.title.replace('\t', " "),
-            message.replace('\t', " "),
-            initial
+        Some((
+            "text_input",
+            format!(
+                "{}\t{}\t{}",
+                self.title.replace('\t', " "),
+                message.replace('\t', " "),
+                initial
+            ),
         ))
+    }
+    pub fn answer_message_box(&mut self, accepted: bool) {
+        self.session.answer_message_box(accepted);
+        self.wake = Some(Instant::now());
     }
     pub fn answer_dialog(&mut self, value: &str) {
         self.session.answer_input_dialog(value);

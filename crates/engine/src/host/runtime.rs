@@ -56,11 +56,6 @@ impl EngineHost {
             String::from_utf8_lossy(key_str)
         );
     }
-    pub(super) fn show_message_ok_impl(&mut self, message: &[u8]) {
-        crate::platform_services::message_ok(
-            &super::text_files::sjis_to_string(message),
-        );
-    }
     pub(super) fn config_load_impl(&mut self, name: &[u8], default: i32) -> i32 {
         let name = name.split(|&b| b == 0).next().unwrap_or_default();
         self.config_values.get(&name.to_ascii_lowercase()).copied().unwrap_or(default)
@@ -68,7 +63,15 @@ impl EngineHost {
     pub(super) fn config_store_impl(&mut self, name: &[u8], value: i32) {
         let name = name.split(|&b| b == 0).next().unwrap_or_default().to_ascii_lowercase();
         self.text_renderer.font_setting(&name, value != 0);
+        self.config_strings.remove(&name);
         if self.config_values.insert(name, value) == Some(value) { return; }
+        self.flush_config_file_impl();
+    }
+    pub(super) fn config_store_string_impl(&mut self, name: &[u8], value: &[u8]) {
+        let key = name.to_ascii_lowercase();
+        if self.config_strings.get(&key).is_some_and(|old| old == value) { return; }
+        self.config_values.remove(&key);
+        self.config_strings.insert(key, value.to_vec());
         self.flush_config_file_impl();
     }
     pub(super) fn set_fullscreen_impl(&mut self, fullscreen: bool) {
@@ -131,6 +134,17 @@ impl EngineHost {
             rest = &rest[len + 4..];
             loaded.insert(key.split(|&b| b == 0).next().unwrap_or_default().to_ascii_lowercase(), value);
         }
+        let mut strings = HashMap::new();
+        if let Some(mut tail) = rest.strip_prefix(b"STR1") {
+            let Some(count) = config_u32(&mut tail) else { return };
+            if count > 4096 { return; }
+            for _ in 0..count {
+                let Some(key) = config_bytes(&mut tail) else { return };
+                let Some(value) = config_bytes(&mut tail) else { return };
+                strings.insert(key.to_ascii_lowercase(), value.to_vec());
+            }
+        }
+        self.config_strings = strings;
         for (key, value) in &loaded { self.text_renderer.font_setting(key, *value != 0); }
         self.config_values = loaded;
         let fullscreen = self.config_load_impl(b"WinStat", 0) != 0;
@@ -155,6 +169,18 @@ impl EngineHost {
             bytes.extend_from_slice(key);
             bytes.extend_from_slice(&value.to_le_bytes());
         }
+        if !self.config_strings.is_empty() {
+            let mut strings: Vec<_> = self.config_strings.iter().collect();
+            strings.sort_unstable_by_key(|(key, _)| *key);
+            bytes.extend_from_slice(b"STR1");
+            bytes.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+            for (key, value) in strings {
+                for field in [key, value] {
+                    bytes.extend_from_slice(&(field.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(field);
+                }
+            }
+        }
         if let Err(error) = self.storage.write(&self.config_file, &bytes) {
             eprintln!("[CONFIG] failed to write {}: {}", self.config_file, error);
         }
@@ -172,4 +198,18 @@ impl EngineHost {
     pub(super) fn picture_hash_registered_impl(&mut self, hash: u32) -> bool {
         self.picture_hashes.contains(&hash)
     }
+}
+
+
+fn config_u32(input: &mut &[u8]) -> Option<usize> {
+    let (bytes, rest) = input.split_at_checked(4)?;
+    *input = rest;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+}
+
+fn config_bytes<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = config_u32(input)?;
+    let (bytes, rest) = input.split_at_checked(len)?;
+    *input = rest;
+    Some(bytes)
 }

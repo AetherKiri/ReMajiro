@@ -36,8 +36,18 @@ impl Host for EngineHost {
     fn save_finish_command(&mut self) {
         self.save_last_command_active = false;
     }
-    fn show_message_ok(&mut self, message: &[u8]) {
-        self.show_message_ok_impl(message)
+    fn message_box(&mut self, style: u32, message: &[u8]) -> Option<bool> {
+        if let Some(accepted) = self.message_result.take() { return Some(accepted); }
+        let raw = message.split(|&b| b == 0).next().unwrap_or_default();
+        let message = self.text_renderer.encoding.decode(raw).0.into_owned();
+        if !self.forward_message_boxes {
+            return Some(crate::platform_services::message_box(style, &message));
+        }
+        if !self.waiting_message {
+            self.message_box = Some((style, message));
+            self.waiting_message = true;
+        }
+        None
     }
     fn save_snapshot_allowed(&mut self) -> bool {
         self.save_system_ready && self.save_dialog_avail_flag
@@ -349,6 +359,13 @@ impl Host for EngineHost {
     fn config_load(&mut self, name: &[u8], default: i32) -> i32 {
         self.config_load_impl(name, default)
     }
+    fn config_load_string(&mut self, name: &[u8], default: &[u8]) -> Vec<u8> {
+        self.config_strings.get(&name.to_ascii_lowercase())
+            .map_or_else(|| default.to_vec(), Clone::clone)
+    }
+    fn config_store_string(&mut self, name: &[u8], value: &[u8]) {
+        self.config_store_string_impl(name, value)
+    }
     fn config_store(&mut self, name: &[u8], value: i32) {
         self.config_store_impl(name, value)
     }
@@ -557,6 +574,12 @@ impl Host for EngineHost {
                     destination_alpha_view: false,
                 },
             );
+        }
+        if before != self.page_revision(dst_page)
+            && self.pages.get(&base_page_handle(dst_page)).is_some_and(|p| p.indexed_samples.is_some())
+        {
+            let rect = [dst_x, dst_y, w, h];
+            self.queue_alpha_copy_mirrors(dst_page, dst_page, rect, rect, crate::render_model::PageCopyMode::AlphaPlane);
         }
     }
     fn grp_mulcopy(
@@ -1062,6 +1085,12 @@ impl Host for EngineHost {
     }
     fn sprite_ymodify_set(&mut self, sprite: u32, target: f32, duration_ms: i32) {
         self.sprite_ymodify_set_impl(sprite, target, duration_ms)
+    }
+    fn table_copy(
+        &mut self, mode: vm::host::TableCopyMode, source: u32, rect: [i32; 4],
+        destination: u32, position: [i32; 2], mask: u32, table: &[u32; 256],
+    ) {
+        self.table_copy_impl(mode, source, rect, destination, position, mask, table);
     }
     fn make_alfa_table(
         &mut self,
@@ -1601,6 +1630,27 @@ impl Host for EngineHost {
     }
     fn fontout_stack(&mut self, context: u32, push: bool) {
         self.text_renderer.fontout_stack(context, push);
+    }
+    fn local_time(&mut self) -> Option<String> {
+        crate::platform_services::format_save_last_write_time(std::time::SystemTime::now())
+    }
+    fn change_archive(&mut self, filename: &[u8], register: bool) {
+        let bytes = filename.split(|&v| v==0).next().unwrap_or_default();
+        let filename = self.text_renderer.encoding.decode(bytes).0;
+        if self.vfs.change_archive(&filename, register) {
+            self.page_source = PageSource::new();
+        }
+    }
+    fn sprite_scale(&mut self, sprite: u32, horizontal: bool) -> f32 {
+        let axis = if horizontal { &self.sprite_xmodifies } else { &self.sprite_ymodifies };
+        axis.get(&sprite).map(|a| a.current).unwrap_or(1.0)
+    }
+    fn sprite_absolute_alpha(&mut self, sprite: u32, keys: &[(i32, i32)], period: i32) {
+        self.sprite_alfa_define_impl(sprite, keys);
+        if let Some(animation) = self.sprites.get_mut(&sprite).and_then(|s| s.alpha_animation.as_mut()) {
+            let period = period.max(1);
+            animation.started_ms = self.clock_timestamp_ms / period * period;
+        }
     }
     fn set_font_cache(&mut self, face: &[u8], width: i32, height: i32) {
         self.select_native_font_cache(face, width, height);

@@ -3,6 +3,11 @@ use crate::host::Host;
 use crate::value::{Scope, Value};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0xA2E45C9C, 0xEDB64309, 0x0D141855, 0xE218BA5F, 0x693D9729,
+    0x67444F84, 0x1576CCEC, 0xD0F4B51A, 0xEDFD552C, 0x253982F4, 0x8DC0D2CD,
+    0xB5551FDF, 0x4020C370, 0x65D3B77C,
+    0xFED7BFE9, 0xD389C2F, 0x8CD709F9,
+    0x4FAC462C, 0xF4BB403D, 0xE76F8A65, 0x42E41A6B, 0xA30A7D75,
     0xEADD9484, 0x80F94706, 0x86294BFE, 0x160176BE, 0x22C23FA2, 0x3513EE87,
     0x735C88F1, 0xF4F00701, 0xB75C3B5F, 0x9A661709, 0x45ACD4A7, 0x8FE5D6E7, 0x7D8B2C41,
     0x38721A26, 0x32530606, 0x3704C919, 0xCF35F0E3, 0xAB13BE44, 0x4E1EB9D0, 0x461EA516,
@@ -37,11 +42,24 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0x4D2D4277 => {
+            0x4D2D4277 | 0x0D141855 | 0x693D9729 | 0xE218BA5F
+            | 0x67444F84 | 0x1576CCEC | 0x5F7FFD3B
+            | 0xD0F4B51A | 0xEDFD552C | 0x8DC0D2CD | 0x253982F4
+            | 0xDF644F85 | 0xB5551FDF | 0x65D3B77C | 0x4020C370 => {
+                // The native low nibble selects buttons, the next nibble selects the icon.
+                let style = match hash {
+                    0x4D2D4277 => 0, 0x0D141855 => 1, 0x693D9729 => 4, 0xE218BA5F => 5,
+                    0x67444F84 => 0x20, 0x1576CCEC => 0x21, 0x5F7FFD3B => 0x24,
+                    0xD0F4B51A => 0x30, 0xEDFD552C => 0x31, 0x8DC0D2CD => 0x34,
+                    0x253982F4 => 0x35, 0xDF644F85 => 0x10, 0xB5551FDF => 0x11,
+                    0x65D3B77C => 0x14, _ => 0x15,
+                };
                 set_native_mode(self, host, 0);
                 let message = format_native_values(args, count);
-                host.show_message_ok(&message);
-                self.stack.push(Value::int(0));
+                let Some(accepted) = host.message_box(style, &message) else {
+                    return Some(Ok(InnerOutcome::Waiting));
+                };
+                self.stack.push(Value::int(i32::from(style & 0xf != 0 && accepted)));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x4B306C5C | 0x9EF1DDC3 | 0xFAC4F361 => {
@@ -92,6 +110,44 @@ impl crate::exec::Vm {
             }
             0xC68C011A => {
                 host.refresh_platform_menu();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xFED7BFE9 | 0x0D389C2F | 0x8CD709F9 => {
+                let time = host.local_time().unwrap_or_default();
+                let (save_date, clock) = time.split_once(' ').unwrap_or_default();
+                let parts: Vec<_> = save_date.split('/').collect();
+                let date = if let [year, month, day] = parts.as_slice() { format!("{month}/{day}/{year}") } else { String::new() };
+                let mut result = match hash {
+                    0xFED7BFE9 => save_date.to_owned(),
+                    0x0D389C2F => clock.to_owned(),
+                    _ => format!("{date} {clock}"),
+                }.into_bytes();
+                result.push(0);
+                self.stack.push(Value::string(result));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x4FAC462C | 0xF4BB403D => {
+                let filename = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
+                host.change_archive(filename, hash == 0x4FAC462C);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xE76F8A65 | 0x42E41A6B => {
+                self.stack.push(Value::float(host.sprite_scale(top_int(args) as u32, hash == 0xE76F8A65)));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xA30A7D75 => {
+                let mut values = args.iter().rev();
+                let sprite = values.next().and_then(Value::as_int).unwrap_or(0) as u32;
+                let mut keys = Vec::new();
+                let mut period: i32 = 0;
+                while let Some(alpha) = values.next() {
+                    let duration = values.next().and_then(Value::as_int);
+                    if let Some(ms) = duration { period = period.wrapping_add(ms); }
+                    keys.push((alpha.bits as i32, duration.unwrap_or(-1)));
+                }
+                host.sprite_absolute_alpha(sprite, &keys, period);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -158,15 +214,6 @@ impl crate::exec::Vm {
                 let selected = host.select_font_face(current, mode);
                 host.set_selected_font_face(&selected, mode);
                 self.stack.push(Value::string(selected));
-                Some(Ok(InnerOutcome::Normal))
-            }
-            0x5F7FFD3B => {
-                let message = args
-                    .last()
-                    .and_then(Value::as_str_bytes)
-                    .map(cstr_bytes)
-                    .unwrap_or(&[]);
-                self.stack.push(Value::int(host.confirm_yes_no(message) as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x60085FA4 => {
@@ -329,32 +376,34 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0xCD290AEF => {
-                let real = count.min(args.len());
-                let mut name = real
-                    .checked_sub(1)
-                    .and_then(|index| args.get(index))
-                    .and_then(Value::as_str_bytes)
-                    .unwrap_or(&[])
-                    .to_vec();
-                if !name.iter().skip(1).any(|byte| *byte == b'@') {
-                    name.extend_from_slice(b"@GLOBAL");
+            0xA2E45C9C | 0xEDB64309 => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                if hash == 0xA2E45C9C {
+                    let mut value = host.config_load_string(args.cstr(0), args.cstr(1));
+                    value.truncate(2047);
+                    value.push(0);
+                    self.stack.push(Value::string(value));
+                } else {
+                    host.config_store_string(args.cstr(0), args.cstr(1));
+                    self.stack.push(Value::int(0));
                 }
-                let scope = match name.first().copied() {
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xCD290AEF => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                let name = normalize_global_name(args.cstr(0));
+                let scope = match name.first() {
                     Some(b'#') => Some(Scope::Global),
                     Some(b'@') => Some(Scope::Local),
                     Some(b'%') => Some(Scope::Thread),
                     _ => None,
                 };
-                if let Some(scope) = scope {
-                    let key = crate::formats_crc32(&name);
-                    let mut value = real
-                        .checked_sub(2)
-                        .and_then(|index| args.get(index))
-                        .cloned()
-                        .unwrap_or_else(Value::null);
-                    value.scope = scope;
-                    self.write_var(scope, key, 0, value);
+                if let (Some(scope), Some(value)) = (scope, args.top(1)) {
+                    if matches!(value.type_tag, crate::value::TAG_INT | crate::value::TAG_STRING) {
+                        let mut value = value.clone();
+                        value.scope = scope;
+                        self.write_var(scope, crate::formats_crc32(&name), 0, value);
+                    }
                 }
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
@@ -701,18 +750,15 @@ impl crate::exec::Vm {
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
                 let name = normalize_global_name(raw_name);
-                let hash = crate::formats_crc32(&name);
-                let value = self
-                    .global_keys
-                    .get(&hash)
-                    .and_then(|&slot| self.globals.get(slot));
+                let key = crate::formats_crc32(&name);
+                let value = [Scope::Global, Scope::Local, Scope::Thread]
+                    .into_iter()
+                    .find_map(|scope| self.read_var(scope, key, 0));
                 if matches!(hash, 0x86294BFE | 0x160176BE) {
-                    if value.is_none() && hash == 0x160176BE {
-                        eprintln!("[VM] missing global string {:?}", String::from_utf8_lossy(&name));
-                    }
-                    self.stack.push(Value::string(value.and_then(Value::as_str_bytes).unwrap_or(&[0]).to_vec()));
+                    let bytes = value.as_ref().and_then(Value::as_str_bytes).unwrap_or(&[0]);
+                    self.stack.push(Value::string(bytes.to_vec()));
                 } else {
-                    self.stack.push(Value::int(value.and_then(Value::as_int).unwrap_or(0)));
+                    self.stack.push(Value::int(value.map_or(0, |v| v.bits as i32)));
                 }
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -760,12 +806,6 @@ impl crate::exec::Vm {
                 let face = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
                 let (_, h, w) = three_ints(args);
                 host.set_font_cache(face, w, h);
-                self.stack.push(Value::int(0));
-                Some(Ok(InnerOutcome::Normal))
-            }
-            0xDF644F85 => {
-                let msg = top_str(args);
-                eprintln!("[SYS] msgbox_error (suppressed): {:?}", msg);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

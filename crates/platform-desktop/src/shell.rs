@@ -3,17 +3,27 @@ use winit::window::WindowAttributes;
 pub fn install() {
     #[cfg(windows)]
     {
-        engine::platform_services::install_message_box(Box::new(message_box_ok));
-        engine::platform_services::install_save_time_formatter(
-            Box::new(format_last_write_time),
-        );
+        engine::platform_services::install_message_choice(Box::new(message_box));
     }
+    #[cfg(any(unix, windows))]
+    engine::platform_services::install_save_time_formatter(Box::new(format_last_write_time));
+}
+#[cfg(unix)]
+fn format_last_write_time(modified: SystemTime) -> Option<String> {
+    let secs: libc::time_t = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
+    let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let local = unsafe {
+        if libc::localtime_r(&secs, result.as_mut_ptr()).is_null() { return None; }
+        result.assume_init()
+    };
+    Some(format!("{:02}/{:02}/{:02} {:02}:{:02}:{:02}",
+        (local.tm_year + 1900) % 100, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec))
 }
 #[cfg(windows)]
-fn message_box_ok(text: &str) {
+fn message_box(style: u32, text: &str) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, SetForegroundWindow, MB_OK,
+        MessageBoxW, SetForegroundWindow, IDYES, IDOK, IDRETRY,
     };
     let mut text_wide = text.encode_utf16().collect::<Vec<_>>();
     text_wide.push(0);
@@ -26,7 +36,7 @@ fn message_box_ok(text: &str) {
         if !owner.is_null() {
             SetForegroundWindow(owner);
         }
-        MessageBoxW(owner, text_wide.as_ptr(), caption.as_ptr(), MB_OK);
+        matches!(MessageBoxW(owner, text_wide.as_ptr(), caption.as_ptr(), style), IDYES | IDOK | IDRETRY)
     }
 }
 #[cfg(windows)]

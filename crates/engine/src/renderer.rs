@@ -1014,6 +1014,9 @@ impl Renderer {
             byte_size,
         })
     }
+    pub fn needs_present(&mut self, frame: &RenderFrame) -> bool {
+        self.offscreen.as_mut().is_none_or(|output| output.needs_present(frame))
+    }
     pub fn submit_frame(&mut self, frame: RenderFrame) {
         let profile_enabled = self.profiler.is_some();
         let total_started = profile_enabled.then(Instant::now);

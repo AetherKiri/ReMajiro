@@ -309,6 +309,10 @@ struct TextFile {
 }
 pub struct EngineHost {
     input_dialog: Option<(String,String)>,
+    forward_message_boxes: bool,
+    message_box: Option<(u32, String)>,
+    waiting_message: bool,
+    message_result: Option<bool>,
     awaiting_dialog: bool,
     dialog_result: Option<Vec<u8>>,
     internal_w: u32,
@@ -410,6 +414,7 @@ pub struct EngineHost {
     rct_key: [u8; 1024],
     unimplemented_counts: HashMap<u32, u64>,
     config_values: HashMap<Vec<u8>, i32>,
+    config_strings: HashMap<Vec<u8>, Vec<u8>>,
     config_file: String,
     window_fullscreen: bool,
     pending_fullscreen: Option<bool>,
@@ -470,7 +475,15 @@ impl EngineHost {
         self.text_renderer.set_native_cache(cache);
     }
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.input_dialog.take() }
-    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog }
+    pub fn forward_message_boxes(&mut self) { self.forward_message_boxes = true; }
+    pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.message_box.take() }
+    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message }
+    pub fn answer_message_box(&mut self, accepted: bool) {
+        if self.waiting_message {
+            self.message_result = Some(accepted);
+            self.waiting_message = false;
+        }
+    }
     pub fn answer_input_dialog(&mut self, text: &str) {
         if self.awaiting_dialog {
             let mut bytes=self.text_renderer.encoding.encode(text).0.into_owned();
@@ -559,6 +572,10 @@ impl EngineHost {
         let sav_layout = profile.sav;
         let mut host = Self {
             input_dialog: None,
+            forward_message_boxes: false,
+            message_box: None,
+            waiting_message: false,
+            message_result: None,
             awaiting_dialog: false,
             dialog_result: None,
             internal_w,
@@ -657,6 +674,7 @@ impl EngineHost {
             rct_key: formats::image::build_key_from_hash(profile.default_rct_key_hash),
             unimplemented_counts: HashMap::new(),
             config_values: HashMap::new(),
+            config_strings: HashMap::new(),
             config_file: format!("{}_config.dat", profile.bin_name),
             window_fullscreen: false,
             pending_fullscreen: None,
@@ -1737,6 +1755,17 @@ impl EngineHost {
             marks: std::mem::take(&mut self.frame_marks),
         })
     }
+    pub fn provider_diagnostics(&self) -> serde_json::Value {
+        let mut layers: Vec<_> = self.sprites.iter().map(|(&handle, sprite)| {
+            serde_json::json!({"handle":handle,"page":sprite.page,"group":sprite.group_id,
+                "position":sprite.position,"opacity":sprite.opacity,"target":sprite.target_page,
+                "image":self.page_debug_names.get(&sprite.page).map(|s| s.as_ref())})
+        }).collect();
+        layers.sort_by_key(|v| v["handle"].as_u64());
+        let missing: std::collections::BTreeMap<_,_> = self.unimplemented_counts.iter()
+            .map(|(hash,count)|(format!("{hash:08X}"),count)).collect();
+        serde_json::json!({"viewed_pictures":self.picture_hashes.len(),"layers":layers,"unimplemented_calls":missing})
+    }
     pub fn frame_probe_summary(&self) -> String {
         format!(
             "freeze={} dirty={} display={:?} epoch={} frontbuffer={} base={} pages={} sprites={} pending_quads={}",
@@ -2340,6 +2369,7 @@ fn native_script_filename(name: &str) -> String {
     format!("{stem}.mjo")
 }
 mod pixel_ops;
+mod table_blit;
 use pixel_ops::{
     blend_indexed_page_region, blend_page_region_additive, blend_page_region_lighten,
     blend_page_region_multiply, blend_page_region_over, blit_decoded_page,

@@ -3,6 +3,7 @@ use crate::host::Host;
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x4AFC5C07, 0xE5E4E2FF,
     0x7A7B6ED4, 0x5E4E3063, 0x5EB974F7, 0x102B6437, 0xF6A05538, 0xEF4581DC, 0xC2C3C4F4,
     0xCD71FE7A, 0x7B0E970D, 0x4AB0CAEF, 0x2399D761, 0x58B31737, 0xF8FD08F6, 0x65F2E980,
     0x4C310B4B, 0xC50DFD06, 0xDAD96289, 0x539B07BC, 0xCE94E6CA, 0x70612DB5, 0xD01BE374,
@@ -153,6 +154,28 @@ impl crate::exec::Vm {
                 let light = arg_int_from_top(args, count, 6) as u32;
                 let mix = (count >= 8).then(|| arg_int_from_top(args, count, 7));
                 host.grp_sepia(page, x, y, w, h, dark, light, mix);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x4AFC5C07 | 0xE5E4E2FF => {
+                use crate::host::TableCopyMode;
+                let args = super::helpers::InnerArgs::new(args, count);
+                let int = |index| args.int_or(index, 0);
+                let (mode, src, rect, dst, position, mask, lut) = if hash == 0x4AFC5C07 {
+                    (TableCopyMode::Outline, int(0), [0, 0, i32::MAX, i32::MAX],
+                        int(1), [int(3), int(4)], int(2), 5)
+                } else {
+                    (TableCopyMode::Alpha, int(0), [int(1), int(2), int(3), int(4)],
+                        int(5), [int(6), int(7)], int(8), 9)
+                };
+                if let Some(crate::value::ValueData::IntArray { cells, .. }) =
+                    args.top(lut).and_then(|value| value.data.as_deref())
+                {
+                    if cells.len() >= 256 {
+                        let table = std::array::from_fn(|i| cells[i].bits);
+                        host.table_copy(mode, src as u32, rect, dst as u32, position, mask as u32, &table);
+                    }
+                }
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

@@ -182,64 +182,29 @@ pub(crate) fn decode_page_template(
         return None;
     };
     let mut img = img?;
-    if let Some(class_name) = img
-        .class_name
-        .as_deref()
-        .map(|s| s.trim_end_matches('\0').trim().to_owned())
-        .filter(|s| !s.is_empty())
-    {
-        match vfs.find(&class_name) {
-            None => {
-                eprintln!(
-                    "[IMAGE-CLASS] failed image={:?} class={:?} reason=source_not_found",
-                    resolved_name, class_name
-                )
-            }
-            Some(source_data) => {
-                match parse_majiro_image_with_key(
-                    &source_data,
-                    Some(&class_name),
-                    rct_key,
-                ) {
-                    Err(error) => {
-                        eprintln!(
-                            "[IMAGE-CLASS] failed image={:?} class={:?} reason=decode_error error={}",
-                            resolved_name, class_name, error
-                        )
-                    }
-                    Ok(
-                        source,
-                    ) if source.width != img.width || source.height != img.height => {
-                        eprintln!(
-                            "[IMAGE-CLASS] failed image={:?} class={:?} reason=size_mismatch target={}x{} source={}x{}",
-                            resolved_name, class_name, img.width, img.height, source
-                            .width, source.height
-                        );
-                    }
-                    Ok(
-                        source,
-                    ) if source
-                        .class_name
-                        .as_deref()
-                        .is_some_and(|name| !name.is_empty()) => {
-                        eprintln!(
-                            "[IMAGE-CLASS] failed image={:?} class={:?} reason=nested_class_not_recovered",
-                            resolved_name, class_name
-                        );
-                    }
-                    Ok(source) => {
-                        let replaced = replace_red_colorkey(
-                            &mut img.pixels,
-                            &source.pixels,
-                        );
-                        eprintln!(
-                            "[IMAGE-CLASS] applied image={:?} class={:?} replaced={}",
-                            resolved_name, class_name, replaced
-                        );
-                    }
-                }
-            }
+    let mut parent = img.class_name.take();
+    let mut visited = HashSet::new();
+    while let Some(class) = parent {
+        let name = class.trim_end_matches('\0').trim();
+        if name.is_empty() { break; }
+        if name.eq_ignore_ascii_case(&resolved_name) || !visited.insert(name.to_lowercase()) {
+            eprintln!("[IMAGE-CLASS] cycle in {:?} at {:?}", resolved_name, name);
+            break;
         }
+        let Some(data) = vfs.find(name) else {
+            eprintln!("[IMAGE-CLASS] missing {:?} referenced by {:?}", name, resolved_name);
+            break;
+        };
+        let source = match parse_majiro_image_with_key(&data, Some(name), rct_key) {
+            Ok(source) if (source.width, source.height) == (img.width, img.height) => source,
+            _ => {
+                eprintln!("[IMAGE-CLASS] incompatible source {:?} for {:?}", name, resolved_name);
+                break;
+            }
+        };
+        let replaced = replace_red_colorkey(&mut img.pixels, &source.pixels);
+        if replaced == 0 { break; }
+        parent = source.class_name;
     }
     let presentation = patch
         .and_then(|patch| {

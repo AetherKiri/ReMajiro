@@ -18,7 +18,13 @@ const VOLUME_SUFFIXES: [&str; 13] = [
     "1",
     "",
 ];
+#[derive(Default)]
+struct ArchiveChanges {
+    mounted: Vec<ArcIndex>,
+    released: std::collections::HashSet<String>,
+}
 pub struct Vfs {
+    changes: std::sync::RwLock<ArchiveChanges>,
     asset_dirs: Vec<PathBuf>,
     file_index: HashMap<String, PathBuf>,
     mem_files: HashMap<String, Arc<Vec<u8>>>,
@@ -75,6 +81,24 @@ impl Vfs {
             }
         }
         Ok(vfs)
+    }
+    pub fn change_archive(&self, filename: &str, register: bool) -> bool {
+        let filename = filename.rsplit(['/', '\\']).next().unwrap_or_default();
+        let Some(stem) = Path::new(filename).file_stem().and_then(|s| s.to_str()) else { return false; };
+        let key = stem.to_ascii_lowercase();
+        let mut changes = self.changes.write().unwrap_or_else(|p| p.into_inner());
+        if !register {
+            changes.mounted.retain(|a| !a.archive_stem().eq_ignore_ascii_case(stem));
+            return changes.released.insert(key);
+        }
+        let released = changes.released.remove(&key);
+        if changes.mounted.iter().chain(&self.archives).any(|a| a.archive_stem().eq_ignore_ascii_case(stem)) {
+            return released;
+        }
+        let Some(path) = self.find_path(&format!("{stem}.arc")) else { return false; };
+        let Ok(archive) = ArcIndex::open(path) else { return false; };
+        changes.mounted.insert(0, archive);
+        true
     }
     pub fn new(asset_root: &Path, arc_dir: &Path) -> Self {
         let mut asset_dirs = Vec::new();
@@ -133,6 +157,7 @@ impl Vfs {
             mem_files: HashMap::new(),
             remote_files: HashMap::new(),
             base_path: None,
+            changes: Default::default(),
             archives,
         }
     }
@@ -165,6 +190,7 @@ impl Vfs {
             mem_files: HashMap::new(),
             remote_files: HashMap::new(),
             base_path: None,
+            changes: Default::default(),
             archives: Vec::new(),
         };
         for (path, data) in entries {
@@ -182,6 +208,7 @@ impl Vfs {
             mem_files: HashMap::new(),
             remote_files: HashMap::new(),
             base_path: None,
+            changes: Default::default(),
             archives: Vec::new(),
         };
         let mut archives = Vec::new();
@@ -257,7 +284,9 @@ impl Vfs {
                 return Some(data);
             }
         }
-        for arc in &self.archives {
+        let changes = self.changes.read().unwrap_or_else(|p| p.into_inner());
+        for arc in changes.mounted.iter().chain(&self.archives) {
+            if !changes.released.is_empty() && changes.released.contains(&arc.archive_stem().to_ascii_lowercase()) { continue; }
             if let Some(data) = arc.find(name) {
                 return Some(data);
             }
@@ -311,7 +340,9 @@ impl Vfs {
         if self.remote_files.contains_key(&name.to_lowercase()) {
             return true;
         }
-        for arc in &self.archives {
+        let changes = self.changes.read().unwrap_or_else(|p| p.into_inner());
+        for arc in changes.mounted.iter().chain(&self.archives) {
+            if !changes.released.is_empty() && changes.released.contains(&arc.archive_stem().to_ascii_lowercase()) { continue; }
             if arc.find_name(name).is_some() {
                 return true;
             }

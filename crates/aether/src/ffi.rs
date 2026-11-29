@@ -148,20 +148,39 @@ pub unsafe extern "C" fn mj_pause(
     )
 }
 #[no_mangle]
-pub unsafe extern "C" fn mj_take_dialog(
+pub unsafe extern "C" fn mj_take_request(
     game: &mut EmbeddedGame,
-    dst: *mut c_char,
-    cap: usize,
+    operation: *mut c_char,
+    operation_cap: usize,
+    argument: *mut c_char,
+    argument_cap: usize,
 ) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        if let Some(value) = game.take_dialog() {
-            copy(&value, dst, cap);
+        if let Some((name, value)) = game.take_request() {
+            copy(name, operation, operation_cap);
+            copy(&value, argument, argument_cap);
             true
         } else {
             false
         }
     }))
     .unwrap_or(false)
+}
+#[no_mangle]
+pub unsafe extern "C" fn mj_answer_message(
+    game: &mut EmbeddedGame,
+    accepted: bool,
+    err: *mut c_char,
+    cap: usize,
+) -> bool {
+    guarded(
+        || {
+            game.answer_message_box(accepted);
+            Ok(())
+        },
+        err,
+        cap,
+    )
 }
 #[no_mangle]
 pub unsafe extern "C" fn mj_answer_dialog(

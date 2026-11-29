@@ -1,9 +1,21 @@
+use crate::render_model::{RenderFrame, RenderQuad};
 use crate::GpuContext;
+
+#[derive(Default)]
+struct PresentedScene {
+    display: Option<u32>,
+    epoch: u64,
+    offset: (i32, i32),
+    movie_revision: Option<u64>,
+    quads: Vec<RenderQuad>,
+    retained: Vec<u32>,
+}
 
 pub(crate) struct Offscreen {
     pub texture: wgpu::Texture,
     readback: wgpu::Buffer,
     pitch: u32,
+    presented: Option<PresentedScene>,
 }
 
 impl Offscreen {
@@ -33,9 +45,36 @@ impl Offscreen {
             texture,
             readback,
             pitch,
+            presented: None,
         }
     }
 
+    pub fn needs_present(&mut self, frame: &RenderFrame) -> bool {
+        let movie_revision = frame.movie.as_ref().map(|f| f.revision);
+        if let Some(previous) = &self.presented {
+            if frame.pages.is_empty()
+                && frame.page_ops.is_empty()
+                && frame.released_pages.is_empty()
+                && frame.marks.is_empty()
+                && previous.display == frame.display_page
+                && previous.epoch == frame.display_epoch
+                && previous.offset == frame.viewport_offset
+                && previous.movie_revision == movie_revision
+                && previous.quads == frame.quads
+                && previous.retained == frame.retained_pages
+            {
+                return false;
+            }
+        }
+        let previous = self.presented.get_or_insert_with(PresentedScene::default);
+        previous.display = frame.display_page;
+        previous.epoch = frame.display_epoch;
+        previous.offset = frame.viewport_offset;
+        previous.movie_revision = movie_revision;
+        previous.quads.clone_from(&frame.quads);
+        previous.retained.clone_from(&frame.retained_pages);
+        true
+    }
     pub fn read(&self, gpu: &GpuContext, output: &mut [u8]) -> Result<(), String> {
         let size = self.texture.size();
         let row = size.width as usize * 4;
