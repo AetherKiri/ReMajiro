@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/aether",
     "crates/formats",
     "crates/vm",
     "crates/engine",
@@ -28,3 +29,13 @@ panic = "abort"
 strip = "symbols"
 debug = false
 incremental = false
+
+[profile.aether-debug]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
+incremental = false
+
+[profile.aether-release]
+inherits = "release"
+panic = "unwind"

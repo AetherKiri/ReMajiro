@@ -1,0 +1,17 @@
+[package]
+name = "aether-majiro"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+engine = { path = "../engine" }
+formats = { path = "../formats" }
+shell = { path = "../shell" }
+platform-desktop = { path = "../platform-desktop" }
+vm = { path = "../vm" }
+serde_json = "1"
+tempfile = "3"

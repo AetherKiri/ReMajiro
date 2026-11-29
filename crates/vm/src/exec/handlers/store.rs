@@ -32,7 +32,8 @@ impl crate::exec::Vm {
             cur.bits as i32 as f32
         };
         let new_val: Value = match op_base {
-            0x270 | 0x271 => Value::int(top_int),
+            0x270 => Value::int(top_int),
+            0x271 => Value::float(top_float),
             0x272 => {
                 let v = self.stack.peek().cloned().unwrap_or(Value::null());
                 v
@@ -44,7 +45,7 @@ impl crate::exec::Vm {
                 }
                 Value::int(r)
             }
-            0x279 => Value::float((cur_float as f64 * top_int as f64) as f32),
+            0x279 => Value::float(cur_float * top_float),
             0x280 => {
                 let r = if top_int == 0 {
                     cur_int.wrapping_mul(10000)

@@ -198,6 +198,7 @@ pub enum SerValue {
     Float(f32),
     String(Arc<[u8]>),
     Array(Arc<ArrayPayload>),
+    FloatArray(Arc<ArrayPayload>),
     Complex(Arc<ComplexPayload>),
 }
 #[derive(Debug, Clone)]
@@ -217,6 +218,7 @@ impl SerValue {
             SerValue::Float(_) => TAG_FLOAT,
             SerValue::String(_) => TAG_STRING,
             SerValue::Array(_) => TAG_ARRAY3D,
+            SerValue::FloatArray(_) => TAG_ARRAY3D_ALT,
             SerValue::Complex(_) => TAG_COMPLEX,
         }
     }
@@ -709,7 +711,7 @@ impl Serializer {
                 }
                 Ok(())
             }
-            SerValue::Array(a) => {
+            SerValue::Array(a) | SerValue::FloatArray(a) => {
                 let key = Arc::as_ptr(a) as *const () as usize;
                 if !self.sizes.iter().any(|(k, _)| *k == key) {
                     let cells = a.cells.len();
@@ -772,7 +774,7 @@ impl Serializer {
                 wr_u32(slots, off);
                 wr_u32(slots, 0);
             }
-            SerValue::Array(a) => {
+            SerValue::Array(a) | SerValue::FloatArray(a) => {
                 let off = self.ensure_array(a)? as u32;
                 wr_u32(slots, 0);
                 wr_u32(slots, tag);
@@ -909,7 +911,7 @@ impl<'a> Deserializer<'a> {
                 TAG_FLOAT => SerValue::Float(f32::from_bits(data)),
                 TAG_STRING => self.read_ref(TAG_STRING, offset_marker as usize)?,
                 TAG_ARRAY3D | TAG_ARRAY3D_ALT => {
-                    self.read_ref(TAG_ARRAY3D, offset_marker as usize)?
+                    self.read_ref(tag, offset_marker as usize)?
                 }
                 TAG_COMPLEX => self.read_ref(TAG_COMPLEX, offset_marker as usize)?,
                 other => return Err(SaveError::InvalidTypeTag(other)),
@@ -929,6 +931,7 @@ impl<'a> Deserializer<'a> {
             return Ok(
                 match b {
                     BuiltObject::Str(a) => SerValue::String(a.clone()),
+                    BuiltObject::Array(a) if tag == TAG_ARRAY3D_ALT => SerValue::FloatArray(a.clone()),
                     BuiltObject::Array(a) => SerValue::Array(a.clone()),
                     BuiltObject::Complex(a) => SerValue::Complex(a.clone()),
                 },
@@ -943,7 +946,7 @@ impl<'a> Deserializer<'a> {
             TAG_ARRAY3D | TAG_ARRAY3D_ALT => {
                 let a = self.build_array(off)?;
                 self.seen.push((off, BuiltObject::Array(a.clone())));
-                Ok(SerValue::Array(a))
+                Ok(if tag == TAG_ARRAY3D_ALT { SerValue::FloatArray(a) } else { SerValue::Array(a) })
             }
             TAG_COMPLEX => {
                 let c = self.build_complex(off)?;
@@ -1228,3 +1231,27 @@ pub fn write_mss(file: &mut MssFile) -> Result<Vec<u8>, SaveError> {
     Ok(out)
 }
 
+
+#[cfg(test)]
+mod numeric_array_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_float_array_tags_shared_payloads_and_cell_bits() {
+        let cells = vec![1.5f32.to_bits() as i32, (-0.0f32).to_bits() as i32];
+        let payload = Arc::new(ArrayPayload { dims: [2, 1, 1], cells: cells.clone() });
+        let mut file = MssFile {
+            keys: vec![0x200, 0x300],
+            values: vec![SerValue::FloatArray(payload.clone()), SerValue::FloatArray(payload)],
+            ..MssFile::default()
+        };
+        let bytes = write_mss(&mut file).unwrap();
+        let mut restored = read_mss(&bytes).unwrap();
+        let [SerValue::FloatArray(a), SerValue::FloatArray(b)] = &restored.values[..] else {
+            panic!("native float array tag changed");
+        };
+        assert_eq!(a.cells, cells);
+        assert!(Arc::ptr_eq(a, b));
+        assert_eq!(write_mss(&mut restored).unwrap(), bytes);
+    }
+}

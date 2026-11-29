@@ -37,6 +37,11 @@ impl SnapshotBridge {
             TAG_INT => SerValue::Int(value.bits as i32),
             TAG_FLOAT => SerValue::Float(f32::from_bits(value.bits)),
             TAG_STRING | TAG_INT_ARRAY | TAG_FIXED_INT_ARRAY | TAG_STRING_ARRAY => {
+                let numeric_array = if value.type_tag == TAG_FIXED_INT_ARRAY {
+                    SerValue::FloatArray
+                } else {
+                    SerValue::Array
+                };
                 let Some(data) = value.data.as_ref() else {
                     return match value.type_tag {
                         TAG_STRING_ARRAY => {
@@ -48,7 +53,7 @@ impl SnapshotBridge {
                             )
                         }
                         TAG_INT_ARRAY | TAG_FIXED_INT_ARRAY => {
-                            SerValue::Array(
+                            numeric_array(
                                 Arc::new(ArrayPayload {
                                     dims: [1, 1, 1],
                                     cells: vec![0],
@@ -67,12 +72,12 @@ impl SnapshotBridge {
                         SerValue::String(Arc::from(bytes.as_slice()))
                     }
                     ValueData::IntArray { dims, cells, .. } => {
-                        SerValue::Array(
+                        numeric_array(
                             Arc::new(ArrayPayload {
                                 dims: normalized_dims(*dims),
                                 cells: cells
                                     .iter()
-                                    .map(|cell| cell.as_int().unwrap_or(cell.bits as i32))
+                                    .map(|cell| cell.bits as i32)
                                     .collect(),
                             }),
                         )
@@ -124,8 +129,9 @@ impl RestoreBridge {
                     data: Some(data),
                 }
             }
-            SerValue::Array(array) => {
-                let key = (TAG_INT_ARRAY as u8, Arc::as_ptr(array) as usize);
+            SerValue::Array(array) | SerValue::FloatArray(array) => {
+                let type_tag = value.type_tag();
+                let key = (type_tag as u8, Arc::as_ptr(array) as usize);
                 let data = self
                     .objects
                     .entry(key)
@@ -133,13 +139,13 @@ impl RestoreBridge {
                         Rc::new(ValueData::IntArray {
                             ndim: dimension_count(array.dims),
                             dims: array.dims,
-                            cells: array.cells.iter().copied().map(Value::int).collect(),
+                            cells: array.cells.iter().map(|&bits| Value::numeric_array_cell(type_tag, bits)).collect(),
                         })
                     })
                     .clone();
                 Value {
                     scope,
-                    type_tag: TAG_INT_ARRAY,
+                    type_tag,
                     bits: 0,
                     data: Some(data),
                 }

@@ -33,7 +33,7 @@ pub struct GameSession {
     vm: Box<Vm>,
     host: Box<EngineHost>,
     renderer: Box<Renderer>,
-    profile: &'static GameProfile,
+    profile: GameProfile,
     step_budget: usize,
     boot_phase: BootPhase,
     start_script_idx: usize,
@@ -46,7 +46,7 @@ impl GameSession {
     pub fn bootstrap(
         mut host: EngineHost,
         renderer: Renderer,
-        profile: &'static GameProfile,
+        profile: &GameProfile,
         step_budget: usize,
     ) -> Self {
         let mut vm = Vm::new();
@@ -91,7 +91,7 @@ impl GameSession {
             vm: Box::new(vm),
             host: Box::new(host),
             renderer: Box::new(renderer),
-            profile,
+            profile: *profile,
             step_budget,
             boot_phase: BootPhase::Init,
             start_script_idx: start_idx,
@@ -241,7 +241,7 @@ impl GameSession {
                         .start_scene(start_idx, main_off, "$main@GLOBAL")
                         .and_then(|()| invoke_hot_reset(
                             self.vm.as_mut(),
-                            self.profile,
+                            &self.profile,
                             0,
                             0,
                         ))
@@ -272,7 +272,7 @@ impl GameSession {
                     match begin_outer_scene_cycle(
                         self.vm.as_mut(),
                         self.host.as_mut(),
-                        self.profile,
+                        &self.profile,
                         start_idx,
                         main_off,
                     ) {
@@ -318,7 +318,7 @@ impl GameSession {
                     match begin_outer_scene_cycle(
                         self.vm.as_mut(),
                         self.host.as_mut(),
-                        self.profile,
+                        &self.profile,
                         start_idx,
                         main_off,
                     ) {
@@ -487,6 +487,19 @@ impl GameSession {
             .loop_diag
             .draw_us
             .wrapping_add(draw_started.elapsed().as_micros());
+    }
+    pub fn read_rgba(&self, output: &mut [u8]) -> Result<(), String> {
+        self.renderer.read_rgba(output)
+    }
+    pub fn install_movie_players(&mut self, movie: Box<dyn engine::video::MoviePlayback>, texture: Box<dyn engine::video::MoviePlayback>) {
+        self.host.install_movie_players(movie, texture);
+    }
+    pub fn pause_movies(&mut self, paused: bool) { self.host.pause_movies(paused); }
+    pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.host.take_input_dialog() }
+    pub fn awaiting_input_dialog(&self) -> bool { self.host.awaiting_input_dialog() }
+    pub fn answer_input_dialog(&mut self, text: &str) { self.host.answer_input_dialog(text); }
+    pub fn debug_state(&self) -> (String, String) {
+        (self.vm.frame_probe_summary(), self.host.frame_probe_summary())
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         self.renderer.resize(winit::dpi::PhysicalSize::new(width, height));

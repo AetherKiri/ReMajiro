@@ -248,7 +248,8 @@ pub struct Renderer {
     pub gpu: GpuContext,
     internal_w: u32,
     internal_h: u32,
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    offscreen: Option<crate::offscreen::Offscreen>,
     surface_config: wgpu::SurfaceConfiguration,
     quads: Vec<Quad>,
     movie_overlay: Option<MovieOverlay>,
@@ -326,6 +327,22 @@ fn prepare_surface_and_features(
     )
 }
 impl Renderer {
+    pub fn offscreen(width: u32, height: u32) -> Result<Self, String> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .map_err(|error| error.to_string())?;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let gpu = GpuContext::new(&adapter, format);
+        if width == 0 || height == 0 || width > gpu.max_texture_dim || height > gpu.max_texture_dim {
+            return Err(format!("invalid Majiro render size {width}x{height}"));
+        }
+        Ok(Self::assemble(gpu, adapter.get_info(), None, format, wgpu::CompositeAlphaMode::Auto,
+            (false, false, false), winit::dpi::PhysicalSize::new(width, height),
+            PresentationConfig::default(), None, (width, height)))
+    }
+    pub fn read_rgba(&self, output: &mut [u8]) -> Result<(), String> {
+        self.offscreen.as_ref().ok_or("no offscreen target")?.read(&self.gpu, output)
+    }
     pub fn new_with_presentation_and_profile(
         instance: &wgpu::Instance,
         surface: wgpu::Surface<'static>,
@@ -372,7 +389,7 @@ impl Renderer {
         Self::assemble(
             gpu,
             adapter_info,
-            surface,
+            Some(surface),
             surface_format,
             alpha_mode,
             (timestamp_query, timestamp_encoders, timestamp_passes),
@@ -408,7 +425,7 @@ impl Renderer {
         Self::assemble(
             gpu,
             adapter_info,
-            surface,
+            Some(surface),
             surface_format,
             alpha_mode,
             (timestamp_query, timestamp_encoders, timestamp_passes),
@@ -422,7 +439,7 @@ impl Renderer {
     fn assemble(
         gpu: GpuContext,
         adapter_info: wgpu::AdapterInfo,
-        surface: wgpu::Surface<'static>,
+        surface: Option<wgpu::Surface<'static>>,
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
         timestamps: (bool, bool, bool),
@@ -447,7 +464,10 @@ impl Renderer {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&gpu.device, &surface_config);
+        let offscreen = match &surface {
+            Some(surface) => { surface.configure(&gpu.device, &surface_config); None },
+            None => Some(crate::offscreen::Offscreen::new(&gpu.device, w, h)),
+        };
         let frame_bind_group = gpu
             .make_frame_bind_group(internal_size.0, internal_size.1);
         let linear_sampler = gpu
@@ -501,6 +521,7 @@ impl Renderer {
             internal_w: internal_size.0,
             internal_h: internal_size.1,
             surface,
+            offscreen,
             surface_config,
             quads: Vec::new(),
             movie_overlay: None,
@@ -547,7 +568,11 @@ impl Renderer {
         );
         self.surface_config.width = w;
         self.surface_config.height = h;
-        self.surface.configure(&self.gpu.device, &self.surface_config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.gpu.device, &self.surface_config);
+        } else {
+            self.offscreen = Some(crate::offscreen::Offscreen::new(&self.gpu.device, w, h));
+        }
     }
     pub fn record_runtime_cpu(&mut self, timings: RuntimeCpuTimings) {
         if self.profiler.is_some() {
@@ -2772,23 +2797,25 @@ impl Renderer {
             .and_then(|profiler| profiler.begin_gpu_frame(frame_id));
         let draw_started = self.profiler.as_ref().map(|_| Instant::now());
         let surface_started = self.profiler.as_ref().map(|_| Instant::now());
-        let output = match self.surface.get_current_texture() {
-            Ok(o) => o,
-            Err(wgpu::SurfaceError::Lost) => {
-                self.surface.configure(&self.gpu.device, &self.surface_config);
-                return;
+        let output = if let Some(surface) = &self.surface {
+            match surface.get_current_texture() {
+                Ok(texture) => Some(texture),
+                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                    surface.configure(&self.gpu.device, &self.surface_config);
+                    return;
+                }
+                Err(wgpu::SurfaceError::OutOfMemory) => panic!("GPU out of memory"),
+                Err(_) => return,
             }
-            Err(wgpu::SurfaceError::OutOfMemory) => {
-                panic!("GPU out of memory");
-            }
-            Err(_) => return,
-        };
+        } else { None };
         let surface_acquire_us = surface_started
             .map(|started| started.elapsed().as_micros())
             .unwrap_or(0);
-        let surface_view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let target = match &output {
+            Some(surface) => &surface.texture,
+            None => &self.offscreen.as_ref().expect("renderer target").texture,
+        };
+        let surface_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
             .gpu
             .device
@@ -3172,7 +3199,7 @@ impl Renderer {
             profiler.finish_gpu_frame(frame_id, active);
         }
         let present_started = self.profiler.as_ref().map(|_| Instant::now());
-        output.present();
+        if let Some(output) = output { output.present(); }
         let present_us = present_started
             .map(|started| started.elapsed().as_micros())
             .unwrap_or(0);

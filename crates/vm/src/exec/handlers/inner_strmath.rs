@@ -7,7 +7,7 @@ pub(super) const HASHES: &[u32] = &[
     0x00D696CC, 0x05EA6E4D, 0x06906970, 0x109CA5DB, 0x12877048, 0x134D5585, 0x1F57B724,
     0x25401A1F, 0x266A3C79, 0x3D053317, 0x3FE05B39, 0x45815F6D, 0x4694366A, 0x4F62152A,
     0x54EF8174, 0x69DB4512, 0x6CFC884A, 0x6F769889, 0x8AEF9167, 0x924EE3EB, 0x959B0A16,
-    0x96B07AEE, 0xAD74D9AC, 0xB0C8F550, 0xC6282F19, 0xEE2B6D92,
+    0x96B07AEE, 0xA6AC6CCC, 0xAD74D9AC, 0xB0C8F550, 0xC6282F19, 0xEE2B6D92,
 ];
 const MAX_ARRAY_CELLS: usize = 1_000_000;
 impl crate::exec::Vm {
@@ -197,7 +197,7 @@ impl crate::exec::Vm {
                 self.stack.push(Value::string(result));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0x96B07AEE => {
+            0x96B07AEE | 0xA6AC6CCC => {
                 let (d0, d1, d2) = match count {
                     1 => {
                         let d = args
@@ -260,7 +260,8 @@ impl crate::exec::Vm {
                     "[STRMATH] alloc_int_array count={} → {}D [{}×{}×{}] = {} cells",
                     count, count.max(1), d0, d1, d2, total
                 );
-                self.stack.push(Value::int_array(count.clamp(1, 3), [d0, d1, d2]));
+                let type_tag = if hash == 0xA6AC6CCC { crate::value::TAG_FIXED_INT_ARRAY } else { crate::value::TAG_INT_ARRAY };
+                self.stack.push(Value::numeric_array(count.clamp(1, 3), [d0, d1, d2], type_tag));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x1F57B724 => {

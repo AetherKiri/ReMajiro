@@ -431,7 +431,7 @@ fn decode_args(code: &[u8], ip: usize, operands: &[u8]) -> Args {
             }
             Args::Cases(cases)
         }
-        _ if (0x1B0..=0x260).contains(&opcode) || (0x270..=0x300).contains(&opcode) => {
+        _ if (0x1B0..=0x260).contains(&opcode) || (0x270..=0x320).contains(&opcode) => {
             Args::Imm {
                 tag: rd_u16(0),
                 imm: u32::from_le_bytes([
@@ -1092,7 +1092,7 @@ fn parse_args(opcode: u16, toks: &[Tok], version: IrVersion) -> Result<Args, Str
                 }
             }
             _ if (0x1B0..=0x260).contains(&opcode)
-                || (0x270..=0x300).contains(&opcode) => {
+                || (0x270..=0x320).contains(&opcode) => {
                 expect_word(toks, 0, "imm")?;
                 Args::Imm {
                     tag: parse_u16(word(1)?)?,

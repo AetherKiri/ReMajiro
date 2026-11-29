@@ -4,6 +4,7 @@ use crate::host::{FrameInputCallbacks, Hotspot};
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x7F01F772,
     0x008ACBC0, 0x1204D7E8, 0xF63CB36C, 0xD6C3BBAC, 0x171AEE22, 0x2075C300, 0x892E9B20,
     0xB7E3E81C, 0x3670B283, 0x3C84073C, 0x72DB7ABF, 0x929A367D, 0xD4590BD3, 0xEFD49BC9,
     0x3A3BFB29, 0xA7C6E918, 0xD538F7B5, 0xF8D18340, 0xA909A32A, 0xAF6571AB, 0x18423EAA,
@@ -19,6 +20,14 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x7F01F772 => {
+                let args = super::helpers::InnerArgs::new(args,count);
+                let Some(answer) = host.dialog_input(args.bytes_or_empty(0),args.bytes_or_empty(1)) else {
+                    return Some(Ok(InnerOutcome::Waiting));
+                };
+                self.stack.push(Value::string(answer));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0xB7E3E81C => {
                 let mask = top_int(args, count, 0).unwrap_or(1);
                 host.set_click_suppression_mask(mask);

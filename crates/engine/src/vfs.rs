@@ -33,6 +33,49 @@ struct RemoteFile {
     size: u64,
 }
 impl Vfs {
+    /// Only mount active resource volumes. Backup, installer and save directories
+    /// frequently contain files with the same names as the game's scripts.
+    pub fn installed(root: &Path) -> Result<Self, String> {
+        let mut vfs = Self::from_memory(Vec::new())?;
+        vfs.base_path = Some(root.to_owned());
+        let mut layers = Vec::new();
+        let entries = std::fs::read_dir(root).map_err(|e| e.to_string())?;
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+            let dir = path.is_dir();
+            let stem = if dir { &name } else { name.strip_suffix(".arc").unwrap_or("") };
+            if stem.is_empty() || (dir && !stem.starts_with("update")) {
+                continue;
+            }
+            let mut base = stem.trim_end_matches(|ch: char| ch.is_ascii_digit());
+            let number = stem[base.len()..].parse::<i32>().unwrap_or(0);
+            if stem.starts_with("update") { base = "update"; }
+            let order = ["update", "fastdata", "scenario", "data", "slowdata", "stream", "voice"]
+                .iter().position(|group| *group == base).unwrap_or(7);
+            // Localized editions use named patch volumes (e.g. updateCHS).
+            let number = if base == "update" && stem[6..].chars().any(|c| !c.is_ascii_digit()) {
+                i32::MAX
+            } else { number };
+            layers.push((order, std::cmp::Reverse(number), !dir, name.clone(), path));
+        }
+        layers.sort();
+        for (_, _, file, _, path) in layers {
+            if file {
+                if let Ok(index) = ArcIndex::open(&path) { vfs.archives.push(index); }
+            } else {
+                for item in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
+                    let item = item.map_err(|e| e.to_string())?;
+                    if !item.path().is_file() { continue; }
+                    let name = item.file_name().to_string_lossy().to_lowercase();
+                    if !vfs.archives.iter().any(|arc| arc.find_name(&name).is_some()) {
+                        vfs.file_index.entry(name).or_insert_with(|| item.path());
+                    }
+                }
+            }
+        }
+        Ok(vfs)
+    }
     pub fn new(asset_root: &Path, arc_dir: &Path) -> Self {
         let mut asset_dirs = Vec::new();
         let mut file_index = HashMap::new();
@@ -222,9 +265,12 @@ impl Vfs {
         None
     }
     pub fn find_path(&self, name: &str) -> Option<PathBuf> {
-        if name.starts_with('\\') || name.starts_with('/') || name.contains(':') {
+        if name.starts_with('\\') || name.starts_with('/') || name.contains(':')
+            || name.split(['/', '\\']).any(|s| s == "..") {
             return None;
         }
+        let normalized = name.replace('\\', "/");
+        let name = normalized.as_str();
         if name.contains('/') || name.contains('\\') {
             for dir in &self.asset_dirs {
                 let candidate = dir.join(name);

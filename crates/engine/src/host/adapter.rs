@@ -1,5 +1,15 @@
 use super::*;
 impl Host for EngineHost {
+    fn dialog_input(&mut self, message: &[u8], initial: &[u8]) -> Option<Vec<u8>> {
+        if let Some(answer) = self.dialog_result.take() { return Some(answer); }
+        if !self.awaiting_dialog {
+            let decode = |value: &[u8]| self.text_renderer.encoding
+                .decode(value.split(|b| *b==0).next().unwrap_or_default()).0.into_owned();
+            self.input_dialog=Some((decode(message),decode(initial)));
+            self.awaiting_dialog=true;
+        }
+        None
+    }
     fn unimplemented_handler(
         &mut self,
         hash: u32,
@@ -1270,6 +1280,32 @@ impl Host for EngineHost {
                 },
             );
     }
+    fn movie_texture_play(&mut self, name: &[u8], repeat: bool, start: u32, duration: i32) {
+        self.movie_texture_stop();
+        self.texture_movie.play_range(&self.vfs, name, MovieTarget { visible: true, x: 0, y: 0, width: 0, height: 0 }, start, duration, repeat);
+    }
+    fn movie_texture_volume(&mut self, volume: i32) {
+        self.texture_movie.set_volume(volume);
+    }
+    fn movie_texture_stop(&mut self) {
+        self.texture_movie.cleanup();
+        if let Some((page, _)) = self.movie_page.take() { self.page_release_impl(page); }
+    }
+    fn movie_frame_update(&mut self) -> u32 {
+        self.texture_movie.poll(&mut self.audio);
+        let Some(frame) = self.texture_movie.current_frame() else { return 0; };
+        let page = match self.movie_page {
+            Some((page, revision)) if revision == frame.revision => return page,
+            Some((page, _)) if self.pages.contains_key(&page) => page,
+            _ => self.alloc_handle(),
+        };
+        let crate::render_model::RenderMoviePixels::Bgra8(bgra) = frame.pixels else { return 0; };
+        let mut pixels = bgra.as_ref().clone();
+        for rgba in pixels.chunks_exact_mut(4) { rgba.swap(0, 2); }
+        self.insert_page(page, frame.width, frame.height, pixels, None, false);
+        self.movie_page = Some((page, frame.revision));
+        page
+    }
     fn movie_cleanup_present(&mut self) {
         eprintln!("[VIDEO] vm opcode movie-stop cleanup");
         self.movie.cleanup();
@@ -1559,6 +1595,15 @@ impl Host for EngineHost {
     }
     fn text_set_position(&mut self, x: i32, y: i32) {
         self.text_set_position_impl(x, y)
+    }
+    fn set_font_quality(&mut self, quality: i32) {
+        self.text_renderer.font_quality = quality;
+    }
+    fn fontout_stack(&mut self, context: u32, push: bool) {
+        self.text_renderer.fontout_stack(context, push);
+    }
+    fn set_font_cache(&mut self, face: &[u8], width: i32, height: i32) {
+        self.select_native_font_cache(face, width, height);
     }
     fn text_font_size(&mut self) -> i32 {
         self.text_font_size_impl()

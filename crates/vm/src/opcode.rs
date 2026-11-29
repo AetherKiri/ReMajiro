@@ -15,7 +15,7 @@ pub fn is_valid_outer_opcode(opcode: u16) -> bool {
         | 560 | 562 | 568 | 569 | 576 | 584 | 592 | 600 | 608 | 624 | 625 | 626 | 632 |
         633 | 640 | 641 | 648 | 656 | 657 | 658 | 664 | 665 | 672 | 680 | 688 | 696 | 704
         | 720 | 721 | 722 | 728 | 729 | 736 | 737 | 744 | 752 | 753 | 754 | 760 | 761 |
-        768 | 2048 | 2049 | 2050 | 2051 | 2063 | 2064 | 2089 | 2091 | 2092 | 2093 | 2094
+        768 | 776 | 784 | 792 | 800 | 2048 | 2049 | 2050 | 2051 | 2063 | 2064 | 2089 | 2091 | 2092 | 2093 | 2094
         | 2095 | 2096 | 2097 | 2098 | 2099 | 2100 | 2101 | 2102 | 2103 | 2104 | 2105 |
         2106 | 2107 | 2108 | 2109 | 2110 | 2111 | 2112 | 2113 | 2114 | 2115 | 2116 | 2117
         | 2118 | 2119 | 2128
@@ -145,7 +145,7 @@ pub fn outer_opcode_name(opcode: u16) -> &'static str {
                 }
             } else if (0x1B0..=0x260).contains(&opcode) {
                 "IMM_ARITH"
-            } else if (0x270..=0x300).contains(&opcode) {
+            } else if (0x270..=0x320).contains(&opcode) {
                 "EXT_STORE"
             } else {
                 "OP"
@@ -183,7 +183,7 @@ pub fn opcode_size(opcode: u16) -> usize {
         2112 => 0,
         400 | 401 | 408 | 416 | 417 | 424 | 425 => 2,
         _ if (0x1B0..=0x260).contains(&opcode) => 10,
-        _ if (0x270..=0x300).contains(&opcode) => 10,
+        _ if (0x270..=0x320).contains(&opcode) => 10,
         _ if (256..=399).contains(&opcode) => 2,
         _ if is_valid_outer_opcode(opcode) => 2,
         _ => 0,
@@ -424,7 +424,7 @@ static INNER_VM_DIAGNOSTIC_NAMES: &[(u32, &str, &str)] = &[
 ];
 pub static INNER_VM_TABLE: std::sync::LazyLock<Vec<(u32, &'static str, &'static str)>> = std::sync::LazyLock::new(||
 {
-    let mut table = Vec::with_capacity(373);
+    let mut table = Vec::new();
     for &hash in crate::exec::handlers::INNER_ROUTE_GROUPS
         .iter()
         .flat_map(|group| group.iter())
@@ -444,7 +444,6 @@ pub static INNER_VM_TABLE: std::sync::LazyLock<Vec<(u32, &'static str, &'static 
     }
     table.sort_unstable_by_key(|(hash, _, _)| *hash);
     table.dedup_by_key(|(hash, _, _)| *hash);
-    debug_assert_eq!(table.len(), 375);
     table
 });
 

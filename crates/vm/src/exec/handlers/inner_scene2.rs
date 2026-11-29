@@ -3,6 +3,8 @@ use crate::host::Host;
 use crate::value::{Scope, Value};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0xEADD9484, 0x80F94706, 0x86294BFE, 0x160176BE, 0x22C23FA2, 0x3513EE87,
+    0x735C88F1, 0xF4F00701, 0xB75C3B5F, 0x9A661709, 0x45ACD4A7, 0x8FE5D6E7, 0x7D8B2C41,
     0x38721A26, 0x32530606, 0x3704C919, 0xCF35F0E3, 0xAB13BE44, 0x4E1EB9D0, 0x461EA516,
     0x29098EC0, 0x8C283F7F, 0xE06200C4, 0xF9A3B675, 0x6E83677A, 0x4B5AC64B, 0x619DE833,
     0xE5C70196, 0xEE154520, 0x6584F13E, 0x62374297, 0x80177286, 0x806261CE, 0x4FFAB7C4,
@@ -90,6 +92,16 @@ impl crate::exec::Vm {
             }
             0xC68C011A => {
                 host.refresh_platform_menu();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xEADD9484 => {
+                host.movie_texture_stop();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x80F94706 => {
+                host.movie_texture_volume(top_int(args));
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -391,6 +403,13 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(registered as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
+            0x8FE5D6E7 | 0x45ACD4A7 => {
+                let previous = self.ultra_fast_enabled;
+                self.ultra_fast_enabled = hash == 0x8FE5D6E7;
+                host.refresh_platform_menu();
+                self.stack.push(Value::int(if hash == 0x45ACD4A7 { i32::from(previous) } else { 0 }));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x38721A26 => {
                 self.stack.push(Value::int(self.native_mode_special as i32));
                 Some(Ok(InnerOutcome::Normal))
@@ -655,7 +674,27 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(if host.check_skip_flag() { 1 } else { 0 }));
                 Some(Ok(InnerOutcome::Normal))
             }
-            0xF9A3B675 | 0x6E83677A => {
+            0x7D8B2C41 => {
+                host.set_font_quality(top_int(args));
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xB75C3B5F | 0x9A661709 => {
+                host.fontout_stack(self.active_function_id, hash == 0xB75C3B5F);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x22C23FA2 | 0x3513EE87 | 0x735C88F1 | 0xF4F00701 => {
+                let (key, default): (&[u8], i32) = match hash {
+                    0x22C23FA2 => (b"Fuchidori", 1),
+                    0x3513EE87 => (b"FontAnti", 1),
+                    0x735C88F1 => (b"FontShadow", 1),
+                    _ => (b"FontBold", 0),
+                };
+                self.stack.push(Value::int(host.config_load(key, default)));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xF9A3B675 | 0x6E83677A | 0x86294BFE | 0x160176BE => {
                 let raw_name = args
                     .last()
                     .and_then(Value::as_str_bytes)
@@ -666,10 +705,15 @@ impl crate::exec::Vm {
                 let value = self
                     .global_keys
                     .get(&hash)
-                    .and_then(|&slot| self.globals.get(slot))
-                    .and_then(Value::as_int)
-                    .unwrap_or(0);
-                self.stack.push(Value::int(value));
+                    .and_then(|&slot| self.globals.get(slot));
+                if matches!(hash, 0x86294BFE | 0x160176BE) {
+                    if value.is_none() && hash == 0x160176BE {
+                        eprintln!("[VM] missing global string {:?}", String::from_utf8_lossy(&name));
+                    }
+                    self.stack.push(Value::string(value.and_then(Value::as_str_bytes).unwrap_or(&[0]).to_vec()));
+                } else {
+                    self.stack.push(Value::int(value.and_then(Value::as_int).unwrap_or(0)));
+                }
                 Some(Ok(InnerOutcome::Normal))
             }
             0xCD111B0E => {
@@ -713,11 +757,9 @@ impl crate::exec::Vm {
                 Some(Ok(InnerOutcome::Normal))
             }
             0x098399F2 => {
-                let name = top_str(args);
+                let face = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
                 let (_, h, w) = three_ints(args);
-                eprintln!(
-                    "[FONT] cache_load {:?} {}x{} (trace: empty default)", name, w, h
-                );
+                host.set_font_cache(face, w, h);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

@@ -58,6 +58,11 @@ pub struct HotspotEvent {
     pub args: Vec<i32>,
 }
 pub trait Host {
+    /// Returns the user's input when the native string dialog has closed.
+    /// Pending dialogs retain the instruction and its original stack arguments.
+    fn dialog_input(&mut self, _message: &[u8], _initial: &[u8]) -> Option<Vec<u8>> {
+        Some(vec![0])
+    }
     fn text_show(&mut self, text: &str, box_id: u32) {
         eprintln!("[TEXT@{}] {}", box_id, text);
     }
@@ -475,6 +480,8 @@ pub trait Host {
             String::from_utf8_lossy(name), loop_, start_pos, duration
         );
     }
+    fn movie_texture_stop(&mut self) {}
+    fn movie_texture_volume(&mut self, _volume: i32) {}
     fn movie_frame_update(&mut self) -> u32 {
         eprintln!("[VIDEO] frame_update → 0 (trace: no texture)");
         0
@@ -1022,6 +1029,9 @@ pub trait Host {
     fn text_set_position(&mut self, x: i32, y: i32) {
         eprintln!("[TEXT] position ({},{})", x, y);
     }
+    fn set_font_quality(&mut self, _quality: i32) {}
+    fn fontout_stack(&mut self, _context: u32, _push: bool) {}
+    fn set_font_cache(&mut self, _face: &[u8], _width: i32, _height: i32) {}
     fn text_font_size(&mut self) -> i32 {
         24
     }

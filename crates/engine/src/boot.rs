@@ -1,7 +1,7 @@
 use crate::storage::SaveStore;
 use std::rc::Rc;
 use formats::save::{read_mss, read_readmarks, ComplexPayload, SerValue};
-use vm::value::{Scope, Value, ValueData, TAG_INT_ARRAY, TAG_STRING_ARRAY};
+use vm::value::{Scope, Value, ValueData, TAG_STRING_ARRAY};
 use vm::Vm;
 const POOL_CAPACITY: usize = 1024;
 pub struct EngineBoot;
@@ -81,20 +81,21 @@ impl EngineBoot {
     }
 }
 fn value_from_save(value: SerValue) -> Value {
+    let type_tag = value.type_tag();
     match value {
         SerValue::Int(value) => Value::int(value),
         SerValue::Float(value) => Value::float(value),
         SerValue::String(value) => Value::string(value.as_ref().to_vec()),
-        SerValue::Array(value) => {
+        SerValue::Array(value) | SerValue::FloatArray(value) => {
             Value {
                 scope: Scope::Global,
-                type_tag: TAG_INT_ARRAY,
+                type_tag,
                 bits: 0,
                 data: Some(
                     Rc::new(ValueData::IntArray {
                         ndim: dimension_count(value.dims),
                         dims: value.dims,
-                        cells: value.cells.iter().copied().map(Value::int).collect(),
+                        cells: value.cells.iter().map(|&bits| Value::numeric_array_cell(type_tag, bits)).collect(),
                     }),
                 ),
             }

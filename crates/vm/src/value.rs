@@ -126,17 +126,23 @@ impl Value {
             ),
         }
     }
+    pub fn numeric_array_cell(tag: u32, bits: i32) -> Self {
+        if tag == TAG_FIXED_INT_ARRAY { Self::float(f32::from_bits(bits as u32)) } else { Self::int(bits) }
+    }
     pub fn int_array(ndim: usize, dims: [u32; 3]) -> Self {
+        Self::numeric_array(ndim, dims, TAG_INT_ARRAY)
+    }
+    pub fn numeric_array(ndim: usize, dims: [u32; 3], type_tag: u32) -> Self {
         let total = (0..ndim).map(|i| dims[i].max(1) as usize).product::<usize>().max(1);
         Value {
             scope: Scope::Stack,
-            type_tag: TAG_INT_ARRAY,
+            type_tag,
             bits: 0,
             data: Some(
                 Rc::new(ValueData::IntArray {
                     ndim: ndim as u8,
                     dims,
-                    cells: vec![Value::null(); total],
+                    cells: vec![Self::numeric_array_cell(type_tag, 0); total],
                 }),
             ),
         }

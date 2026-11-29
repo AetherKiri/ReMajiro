@@ -700,7 +700,7 @@ fn fs_page_op(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
-    return textureSample(tex, samp, in.uv);
+    return vec4<f32>(textureSample(tex, samp, in.uv).rgb, 1.0);
 }
 "#;
 const MOVIE_SHADER_SRC: &str = r#"

@@ -308,6 +308,9 @@ struct TextFile {
     pending_tail: Option<Vec<u8>>,
 }
 pub struct EngineHost {
+    input_dialog: Option<(String,String)>,
+    awaiting_dialog: bool,
+    dialog_result: Option<Vec<u8>>,
     internal_w: u32,
     internal_h: u32,
     sav_layout: SavLayout,
@@ -322,8 +325,11 @@ pub struct EngineHost {
     ir_replay_messages: Vec<crate::patch::Message>,
     ir_display_messages: Vec<crate::patch::Message>,
     text_renderer: TextRenderer,
+    cache_files: Vec<std::path::PathBuf>,
     audio: AudioBackend,
     movie: MoviePlayer,
+    texture_movie: MoviePlayer,
+    movie_page: Option<(u32, u64)>,
     pages: HashMap<u32, Page>,
     page_source: PageSource,
     page_debug_names: HashMap<u32, Arc<str>>,
@@ -425,6 +431,54 @@ pub struct EngineHost {
     exit_requested: bool,
 }
 impl EngineHost {
+    pub fn install_movie_players(&mut self, movie: Box<dyn crate::video::MoviePlayback>, texture: Box<dyn crate::video::MoviePlayback>) {
+        self.movie.set_backend(movie);
+        self.texture_movie.set_backend(texture);
+    }
+    pub fn pause_movies(&mut self, paused: bool) {
+        self.movie.pause(paused);
+        self.texture_movie.pause(paused);
+    }
+    pub fn set_text_encoding(&mut self, name: &str) -> Result<(),String> {
+        self.text_renderer.encoding = match name.to_ascii_uppercase().as_str() {
+            "" | "CP932" => encoding_rs::SHIFT_JIS,
+            "CP949" => encoding_rs::EUC_KR,
+            _ => encoding_rs::Encoding::for_label(name.as_bytes())
+                .ok_or_else(|| format!("Unknown Majiro text encoding {name}"))?,
+        };
+        Ok(())
+    }
+    pub fn select_native_font_cache(&mut self, face: &[u8], width: i32, height: i32) {
+        let face = face.split(|&c| c == 0).next().unwrap_or_default();
+        let name = self.text_renderer.encoding.decode(face).0;
+        let valid = !name.is_empty() && !name.contains(['/', '\\', ':'])
+            && (1..=1024).contains(&width) && (1..=1024).contains(&height);
+        let cache = valid.then(|| {
+            let (w, h) = (width as u32 * 4, height as u32 * 4);
+            for prefix in ["fc", "fca"] {
+                let filename = format!("{prefix}_{name}_{w:03}x{h:03}.fcd");
+                let bytes = self.vfs.find(&filename).or_else(|| self.storage.read(&filename).ok().flatten());
+                if let Some(cache) = bytes.and_then(formats::font_cache::FontCache::parse).filter(|c| c.matches(face, w, h)) {
+                    return Some(cache);
+                }
+            }
+            self.cache_files.iter().filter_map(|file| {
+                let bytes = std::fs::read(file).ok()?;
+                formats::font_cache::FontCache::parse(bytes)
+            }).find(|c| c.matches(face, w, h))
+        }).flatten();
+        self.text_renderer.set_native_cache(cache);
+    }
+    pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.input_dialog.take() }
+    pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog }
+    pub fn answer_input_dialog(&mut self, text: &str) {
+        if self.awaiting_dialog {
+            let mut bytes=self.text_renderer.encoding.encode(text).0.into_owned();
+            bytes.push(0);
+            self.dialog_result=Some(bytes);
+            self.awaiting_dialog=false;
+        }
+    }
     pub fn new(vfs: Vfs) -> Self {
         Self::new_with_text(
             vfs,
@@ -504,6 +558,9 @@ impl EngineHost {
         let fb_pixels = vec![0u8; (internal_w as usize) * (internal_h as usize) * 4];
         let sav_layout = profile.sav;
         let mut host = Self {
+            input_dialog: None,
+            awaiting_dialog: false,
+            dialog_result: None,
             internal_w,
             internal_h,
             sav_layout,
@@ -515,8 +572,11 @@ impl EngineHost {
             ir_replay_messages: Vec::new(),
             ir_display_messages: Vec::new(),
             text_renderer,
+            cache_files: Vec::new(),
             audio: AudioBackend::new(),
             movie: MoviePlayer::new(),
+            texture_movie: MoviePlayer::new(),
+            movie_page: None,
             pages: HashMap::new(),
             page_debug_names: HashMap::new(),
             render_debug_names: false,
@@ -630,7 +690,12 @@ impl EngineHost {
         host
     }
     pub fn set_save_dir(&mut self, path: impl Into<PathBuf>) {
-        self.set_save_store(Arc::new(FsStore::new(path.into())));
+        let path = path.into();
+        self.cache_files = std::fs::read_dir(&path).into_iter().flatten().filter_map(Result::ok)
+            .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("fcd"))
+                && p.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)).collect();
+        self.cache_files.sort();
+        self.set_save_store(Arc::new(FsStore::new(path)));
     }
     pub fn set_save_store(&mut self, store: Arc<dyn SaveStore>) {
         self.storage = store;

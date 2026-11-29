@@ -267,6 +267,7 @@ pub struct Vm {
     pub(crate) input_suppressed: bool,
     pub(crate) native_mode_bits: u8,
     pub(crate) native_mode_special: bool,
+    pub(crate) ultra_fast_enabled: bool,
     pub(crate) native_mode_counter: u32,
     pub(crate) native_skip_mode: bool,
     pub(crate) readmarks: std::collections::HashMap<
@@ -593,6 +594,7 @@ impl Vm {
             input_suppressed: false,
             native_mode_bits: 0,
             native_mode_special: false,
+            ultra_fast_enabled: false,
             native_mode_counter: 0,
             native_skip_mode: false,
             readmarks: std::collections::HashMap::new(),
@@ -1216,7 +1218,7 @@ impl Vm {
                 let pop = op >= 0x210;
                 self.exec_imm_arith(op, tag, imm, idx, pop)
             }
-            op if (0x270..=0x300).contains(&op) => {
+            op if (0x270..=0x320).contains(&op) => {
                 let tag = frame.cursor.read_u16()?;
                 let imm = frame.cursor.read_u32()?;
                 let idx = frame.cursor.read_u16()? as usize;

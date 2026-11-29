@@ -454,7 +454,7 @@ impl EngineHost {
             "majiro_last.sav".to_string()
         } else if slot >= 10_000 {
             let quick_num = i64::from(
-                self.config_values.get(b"QuickNum".as_slice()).copied().unwrap_or(0),
+                self.config_values.get(b"quicknum".as_slice()).copied().unwrap_or(0),
             );
             let index = (10_011 - slot + quick_num).rem_euclid(8);
             format!("majiro_quick{index}.sav")

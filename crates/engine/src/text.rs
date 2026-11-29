@@ -122,6 +122,7 @@ impl FontStyle {
 #[derive(Clone, Copy)]
 struct PendingGlyph {
     ch: char,
+    native_code: Option<u16>,
     x: i32,
     y: i32,
     size: f32,
@@ -251,10 +252,14 @@ pub type TextTraceState = (
     (i32, i32),
 );
 pub struct TextRenderer {
+    pub(crate) encoding: &'static encoding_rs::Encoding,
     fonts: Vec<Font>,
+    font_cache: Option<formats::font_cache::FontCache>,
     font_source: Option<PathBuf>,
     dialogue: DialogueState,
     fontout: HashMap<u32, FontoutState>,
+    fontout_stack: HashMap<u32, Vec<FontoutState>>,
+    pub(crate) font_quality: i32,
     font_shadow: bool,
     fuchidori: bool,
     font_bold: bool,
@@ -263,6 +268,7 @@ pub struct TextRenderer {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphRasterKey {
+    native_code: Option<u16>,
     font: usize,
     ch: char,
     size: u32,
@@ -349,16 +355,54 @@ impl TextRenderer {
     }
     fn from_fonts(fonts: Vec<Font>, font_source: Option<PathBuf>) -> Self {
         Self {
+            encoding: encoding_rs::SHIFT_JIS,
             fonts,
+            font_cache: None,
             font_source,
             dialogue: DialogueState::default(),
             fontout: HashMap::new(),
+            fontout_stack: HashMap::new(),
+            font_quality: 1,
             font_shadow: crate::diag::env_knob_bool("OSTB_FONT_SHADOW", true),
             fuchidori: crate::diag::env_knob_bool("OSTB_FONT_OUTLINE", true),
             font_bold: crate::diag::env_knob_bool("OSTB_FONT_BOLD", false),
             font_anti: crate::diag::env_knob_bool("OSTB_FONT_ANTI", true),
             glyph_cache: HashMap::new(),
         }
+    }
+    pub fn fontout_stack(&mut self, context: u32, push: bool) {
+        if push {
+            let state = self.fontout.get(&context).cloned().unwrap_or_default();
+            self.fontout_stack.entry(context).or_default().push(state);
+        } else if let Some(state) = self.fontout_stack.get_mut(&context).and_then(Vec::pop) {
+            self.fontout.insert(context, state);
+        }
+    }
+    pub(crate) fn font_setting(&mut self, name: &[u8], enabled: bool) {
+        if name.eq_ignore_ascii_case(b"FontAnti") { self.font_anti = enabled; }
+        else if name.eq_ignore_ascii_case(b"FontBold") { self.font_bold = enabled; }
+        else if name.eq_ignore_ascii_case(b"Fuchidori") { self.fuchidori = enabled; }
+        else if name.eq_ignore_ascii_case(b"FontShadow") { self.font_shadow = enabled; }
+    }
+    pub fn set_native_cache(&mut self, cache: Option<formats::font_cache::FontCache>) {
+        self.glyph_cache.clear();
+        self.font_cache = cache;
+    }
+    fn native_code(&self, ch: char, style: &FontStyle) -> Option<u16> {
+        if self.font_quality == 0 { return None; }
+        let cache = self.font_cache.as_ref()?;
+        if !cache.matches(c_bytes(&style.face), (style.width.max(0) as u32).saturating_mul(4), (style.size.max(0) as u32).saturating_mul(4)) {
+            return None;
+        }
+        let mut str_buf = [0; 4];
+        let (bytes, _, bad) = self.encoding.encode(ch.encode_utf8(&mut str_buf));
+        if bad { return None; }
+        let code = match bytes.as_ref() {
+            [lo] => u16::from(*lo),
+            [lo, hi] => u16::from_le_bytes([*lo, *hi]),
+            _ => return None,
+        };
+        cache.glyph(code).map(|_| code)
     }
     pub fn font_source(&self) -> Option<&Path> {
         self.font_source.as_deref()
@@ -429,7 +473,7 @@ impl TextRenderer {
             match token {
                 TextToken::Text(raw) => {
                     let raw = transform_inline_bytes(c_bytes(&raw));
-                    let (decoded, _, _) = encoding_rs::SHIFT_JIS.decode(&raw.bytes);
+                    let (decoded, _, _) = self.encoding.decode(&raw.bytes);
                     readable.push_str(&decoded);
                     self.push_text(&decoded, raw.extended_brackets);
                 }
@@ -512,6 +556,7 @@ impl TextRenderer {
                 .pending
                 .push(PendingGlyph {
                     ch,
+                    native_code: self.native_code(ch, &style),
                     x: self.dialogue.x,
                     y: self.dialogue.y,
                     size,
@@ -542,6 +587,10 @@ impl TextRenderer {
         }
     }
     fn measure_advance(&self, ch: char, style: &FontStyle) -> i32 {
+        if let Some((width, _)) = self.native_code(ch, style)
+            .and_then(|code| self.font_cache.as_ref()?.glyph(code)) {
+            return width as i32;
+        }
         self.font_for(ch)
             .map(|font| {
                 (font.metrics(ch, style.size.max(1) as f32).advance_width
@@ -571,6 +620,7 @@ impl TextRenderer {
     ) -> std::sync::Arc<RasterGlyph> {
         let dilate = self.font_bold || glyph.pseudo_bold;
         let key = GlyphRasterKey {
+            native_code: glyph.native_code,
             font: font_index,
             ch: glyph.ch,
             size: glyph.size.to_bits(),
@@ -583,12 +633,24 @@ impl TextRenderer {
             return std::sync::Arc::clone(raster);
         }
         let font = &self.fonts[font_index];
-        let mut raster = if raster_scale == 1.0 {
+        let cached = glyph.native_code.and_then(|code| self.font_cache.as_ref()?.glyph(code));
+        let mut raster = if let Some((width, ink)) = cached {
+            let scale = (raster_scale.round() as usize).clamp(1, 8);
+            let height = ink.len() / width;
+            let pitch = width * scale;
+            let mut mask = vec![0; pitch * height * scale];
+            for (y, row) in mask.chunks_exact_mut(pitch).enumerate() {
+                for (x, alpha) in row.iter_mut().enumerate() {
+                    *alpha = 255 - ink[(y / scale) * width + x / scale];
+                }
+            }
+            RasterGlyph { width: pitch, height: height * scale, xmin: 0, ymin: 0, mask }
+        } else if raster_scale == 1.0 {
             raster_glyph(font, *glyph, self.font_anti)
         } else {
             raster_glyph_scaled(font, *glyph, self.font_anti, raster_scale)
         };
-        if dilate {
+        if dilate && cached.is_none() {
             dilate_mask(&mut raster.mask, raster.width, raster.height);
         }
         let raster = std::sync::Arc::new(raster);
@@ -962,7 +1024,7 @@ impl TextRenderer {
         pixels: &mut [u8],
         presentation_scale: u32,
     ) -> (bool, Option<PresentationText>) {
-        let (decoded, _, _) = encoding_rs::SHIFT_JIS.decode(c_bytes(text));
+        let (decoded, _, _) = self.encoding.decode(c_bytes(text));
         self.render_fontout_unicode_scaled(
             context_id,
             &decoded,
@@ -1017,6 +1079,7 @@ impl TextRenderer {
             let advance = self.measure_advance(ch, &state.style);
             let pending = PendingGlyph {
                 ch,
+                native_code: self.native_code(ch, &state.style),
                 x: x + advance_total,
                 y,
                 size: state.style.size.max(1) as f32,

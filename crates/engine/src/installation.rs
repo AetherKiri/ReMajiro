@@ -1,0 +1,141 @@
+use crate::{profile::GameProfile, Vfs};
+use formats::{archive::ArcIndex, pe::string_resource, save::SavLayout, script::MjoFile};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub struct Installation {
+    pub vfs: Vfs,
+    pub profile: GameProfile,
+    pub environment: HashMap<String, Vec<u8>>,
+}
+impl Installation {
+    pub fn text_encoding(&self, root: &Path) -> &'static str {
+        let translated = ["TITLEBAR", "APPNAME"]
+            .iter()
+            .filter_map(|key| self.environment.get(*key))
+            .any(|raw| {
+                let name = encoding_rs::GBK.decode(raw).0;
+                name.contains("中文") || name.contains("汉化")
+            });
+        if translated || root.join("updateCHS.arc").is_file() {
+            "GBK"
+        } else {
+            "CP932"
+        }
+    }
+
+    pub fn title(&self, encoding: &str) -> String {
+        let encoding =
+            encoding_rs::Encoding::for_label(encoding.as_bytes()).unwrap_or(encoding_rs::SHIFT_JIS);
+        self.environment
+            .get("TITLEBAR")
+            .map(|s| encoding.decode(s).0.replace('|', " "))
+            .unwrap_or_default()
+    }
+}
+
+impl Installation {
+    pub fn probe(root: &Path) -> bool {
+        let Some(scenario) = fs::read_dir(root).ok().and_then(|mut paths| {
+            paths.find_map(|e| {
+                e.ok()
+                    .filter(|p| p.file_name().eq_ignore_ascii_case("scenario.arc"))
+                    .map(|p| p.path())
+            })
+        }) else {
+            return false;
+        };
+        ArcIndex::open(scenario)
+            .ok()
+            .and_then(|arc| arc.find("start.mjo"))
+            .is_some_and(|bytes| MjoFile::parse(&bytes).is_ok())
+    }
+
+    pub fn open(root: &Path, executable: Option<&Path>) -> Result<Self, String> {
+        let vfs = Vfs::installed(root)?;
+        let mut candidates: Vec<PathBuf> = fs::read_dir(root)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")))
+            .collect();
+        candidates.sort();
+        if let Some(entry) =
+            executable.filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")))
+        {
+            candidates.insert(0, root.join(entry));
+        }
+        let mut layout = SavLayout::OWARUSEKAI;
+        let mut config = "majiro.env".to_owned();
+        for path in candidates {
+            if !fs::metadata(&path).is_ok_and(|f| f.is_file() && f.len() <= 64 * 1024 * 1024) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(path) else {
+                continue;
+            };
+            let Some(version) = [SavLayout::RURI, SavLayout::FD, SavLayout::OWARUSEKAI]
+                .into_iter()
+                .find(|v| bytes.windows(v.magic.len()).any(|b| b == v.magic))
+            else {
+                continue;
+            };
+            let name = string_resource(&bytes, 1)
+                .filter(|s| !s.is_empty() && !s.starts_with(' '))
+                .unwrap_or_else(|| "majiro.env".into());
+            if vfs.exists(&name) {
+                config = name;
+                layout = version;
+                break;
+            }
+        }
+        let bytes = vfs
+            .find(&config)
+            .ok_or_else(|| format!("Majiro environment {config} is missing"))?;
+        let mut environment = HashMap::new();
+        for line in bytes.split(|&c| c == b'\n') {
+            let mut words = line
+                .split(|c| c.is_ascii_whitespace())
+                .filter(|v| !v.is_empty());
+            let (Some(key), Some(value)) = (words.next(), words.next()) else {
+                continue;
+            };
+            if key.starts_with(b"//") {
+                continue;
+            }
+            if let Ok(key) = std::str::from_utf8(key) {
+                environment.insert(key.to_owned(), value.to_vec());
+            }
+        }
+        let dimension = |key: &str| -> Result<u32, String> {
+            environment
+                .get(key)
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .and_then(|s| s.parse().ok())
+                .filter(|v| (1..=8192).contains(v))
+                .ok_or_else(|| format!("Invalid {key} in {config}"))
+        };
+        let profile = GameProfile {
+            internal_w: dimension("CLIENT_WIDTH")?,
+            internal_h: dimension("CLIENT_HEIGHT")?,
+            sav: layout,
+            preload_scripts: &[],
+            gameplay_flags: None,
+            default_rct_key_hash: 0,
+            bin_name: "majiro",
+            title: "Majiro",
+            arc_priority: None,
+            entry_script: "start",
+            entry_label: "$init@GLOBAL",
+            hot_reset_hash: 0x3857_9896,
+        };
+        Ok(Self {
+            vfs,
+            profile,
+            environment,
+        })
+    }
+}

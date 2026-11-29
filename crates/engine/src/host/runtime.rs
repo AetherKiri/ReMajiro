@@ -62,10 +62,13 @@ impl EngineHost {
         );
     }
     pub(super) fn config_load_impl(&mut self, name: &[u8], default: i32) -> i32 {
-        self.config_values.get(name).copied().unwrap_or(default)
+        let name = name.split(|&b| b == 0).next().unwrap_or_default();
+        self.config_values.get(&name.to_ascii_lowercase()).copied().unwrap_or(default)
     }
     pub(super) fn config_store_impl(&mut self, name: &[u8], value: i32) {
-        self.config_values.insert(name.to_vec(), value);
+        let name = name.split(|&b| b == 0).next().unwrap_or_default().to_ascii_lowercase();
+        self.text_renderer.font_setting(&name, value != 0);
+        if self.config_values.insert(name, value) == Some(value) { return; }
         self.flush_config_file_impl();
     }
     pub(super) fn set_fullscreen_impl(&mut self, fullscreen: bool) {
@@ -126,8 +129,9 @@ impl EngineHost {
             let key = rest[..len].to_vec();
             let value = i32::from_le_bytes(rest[len..len + 4].try_into().unwrap());
             rest = &rest[len + 4..];
-            loaded.insert(key, value);
+            loaded.insert(key.split(|&b| b == 0).next().unwrap_or_default().to_ascii_lowercase(), value);
         }
+        for (key, value) in &loaded { self.text_renderer.font_setting(key, *value != 0); }
         self.config_values = loaded;
         let fullscreen = self.config_load_impl(b"WinStat", 0) != 0;
         if self.window_fullscreen != fullscreen {

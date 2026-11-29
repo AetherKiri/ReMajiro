@@ -241,7 +241,18 @@ pub struct MovieTarget {
     pub width: i32,
     pub height: i32,
 }
+/// A platform-owned player with its own playback clock and audio output.
+pub trait MoviePlayback {
+    fn open(&mut self, path: &Path, target: MovieTarget, volume: i32, start_ms: u32, duration_ms: i32, repeat: bool) -> bool;
+    fn set_volume(&mut self, volume: i32);
+    fn pause(&mut self, paused: bool);
+    fn poll(&mut self) -> bool;
+    fn playing(&self) -> bool;
+    fn frame(&self) -> Option<RenderMovieFrame>;
+    fn close(&mut self);
+}
 pub struct MoviePlayer {
+    external: Option<Box<dyn MoviePlayback>>,
     volume: i32,
     next_revision: u64,
     session: Option<MovieSession>,
@@ -254,13 +265,22 @@ impl Default for MoviePlayer {
 impl MoviePlayer {
     pub fn new() -> Self {
         Self {
+            external: None,
             volume: UNITY_VOLUME,
             next_revision: 1,
             session: None,
         }
     }
+    pub fn set_backend(&mut self, backend: Box<dyn MoviePlayback>) {
+        self.cleanup();
+        self.external = Some(backend);
+    }
+    pub fn pause(&mut self, paused: bool) {
+        if let Some(player) = &mut self.external { player.pause(paused); }
+    }
     pub fn set_volume(&mut self, value: i32) {
         self.volume = value.clamp(0, UNITY_VOLUME);
+        if let Some(player) = &mut self.external { player.set_volume(self.volume); }
         if let Some(stream) = self
             .session
             .as_ref()
@@ -270,11 +290,17 @@ impl MoviePlayer {
         }
     }
     pub fn play(&mut self, vfs: &Vfs, raw_name: &[u8], target: MovieTarget) -> bool {
+        self.play_range(vfs, raw_name, target, 0, -1, false)
+    }
+    pub fn play_range(&mut self, vfs: &Vfs, raw_name: &[u8], target: MovieTarget, start_ms: u32, duration_ms: i32, repeat: bool) -> bool {
         self.cleanup();
         let Some(path) = resolve_movie_path(vfs, raw_name) else {
             eprintln!("[VIDEO] movie file not found: {:?}", decode_movie_name(raw_name));
             return false;
         };
+        if let Some(player) = &mut self.external {
+            return player.open(&path, target, self.volume, start_ms, duration_ms, repeat);
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let audio_buffer = Arc::new(MovieAudioBuffer::new());
         let (event_tx, event_rx) = mpsc::channel();
@@ -313,6 +339,7 @@ impl MoviePlayer {
         true
     }
     pub fn poll(&mut self, audio: &mut AudioBackend) -> bool {
+        if let Some(player) = &mut self.external { return player.poll(); }
         let Some(session) = self.session.as_mut() else {
             return false;
         };
@@ -436,6 +463,7 @@ impl MoviePlayer {
     }
     pub fn is_playing(&mut self, audio: &mut AudioBackend) -> (bool, bool) {
         let changed = self.poll(audio);
+        if let Some(player) = &self.external { return (player.playing(), changed); }
         let Some(session) = self.session.as_ref() else {
             return (false, changed);
         };
@@ -461,9 +489,15 @@ impl MoviePlayer {
         self.session.as_ref().is_some_and(|session| session.audio_stream.is_some())
     }
     pub fn current_frame(&self) -> Option<RenderMovieFrame> {
+        if let Some(player) = &self.external { return player.frame(); }
         self.session.as_ref().and_then(|session| session.current_frame.clone())
     }
     pub fn cleanup(&mut self) -> bool {
+        if let Some(player) = &mut self.external {
+            let visible = player.frame().is_some();
+            player.close();
+            return visible;
+        }
         let had_overlay = self
             .session
             .as_ref()

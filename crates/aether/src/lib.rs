@@ -1,0 +1,167 @@
+use engine::{installation::Installation, EngineHost, Renderer};
+use shell::{Flow, GameSession};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+use vm::host::Input;
+
+mod ffi;
+mod media;
+
+pub struct EmbeddedGame {
+    session: GameSession,
+    pub width: u32,
+    pub height: u32,
+    pub serial: u64,
+    pub exited: bool,
+    pub title: String,
+    wake: Option<Instant>,
+    paused: bool,
+}
+
+fn prepare_savedata(game: &Path, bank: &Path) -> Result<(), String> {
+    if bank.is_dir() {
+        return Ok(());
+    }
+    let parent = bank.parent().ok_or("invalid Majiro save directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+    let original = game.join("savedata");
+    if original.is_dir() {
+        for entry in fs::read_dir(original).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let source = entry.path();
+            if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                continue;
+            }
+            if source.extension().is_some_and(|e| {
+                ["mss", "sav", "fcd"]
+                    .iter()
+                    .any(|ext| e.eq_ignore_ascii_case(ext))
+            }) {
+                fs::copy(source, stage.path().join(entry.file_name()))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    match fs::rename(stage.path(), bank) {
+        Ok(()) => Ok(()),
+        Err(_) if bank.is_dir() => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+impl EmbeddedGame {
+    pub fn open(
+        root: &Path,
+        entry: Option<&Path>,
+        bank: &Path,
+        font: Option<&Path>,
+        encoding: &str,
+    ) -> Result<Self, String> {
+        if !Installation::probe(root) {
+            return Err("Majiro scenario archive or start object is missing".into());
+        }
+        let install = Installation::open(root, entry)?;
+        let encoding = if encoding.is_empty() {
+            install.text_encoding(root)
+        } else {
+            encoding
+        };
+        let title = install.title(encoding);
+        let profile = install.profile;
+        let (width, height) = (profile.internal_w, profile.internal_h);
+        platform_desktop::audio::install();
+        platform_desktop::movie::install();
+        let mut host = EngineHost::with_profile(install.vfs, font, None, &profile)?;
+        host.set_text_encoding(encoding)?;
+        prepare_savedata(root, bank)?;
+        host.set_save_dir(bank);
+        if let Some(name) = install.environment.get("FC_NAME") {
+            let integer = |k: &str| {
+                install
+                    .environment
+                    .get(k)
+                    .and_then(|s| std::str::from_utf8(s).ok())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0)
+            };
+            let face: Vec<_> = name
+                .iter()
+                .map(|&c| if c == b'|' { b' ' } else { c })
+                .collect();
+            host.select_native_font_cache(&face, integer("FC_WIDTH"), integer("FC_HEIGHT"));
+        }
+        let renderer = Renderer::offscreen(width, height)?;
+        let session = GameSession::bootstrap(host, renderer, &profile, 120_000);
+        Ok(Self {
+            session,
+            width,
+            height,
+            serial: 0,
+            exited: false,
+            title,
+            wake: Some(Instant::now()),
+            paused: false,
+        })
+    }
+    pub fn tick(&mut self) {
+        if self.paused
+            || self.exited
+            || self.session.awaiting_input_dialog()
+            || self.wake.is_none_or(|at| Instant::now() < at)
+        {
+            return;
+        }
+        let state = self.session.on_frame();
+        if state.present_submitted {
+            self.session.draw();
+            self.serial = self.serial.wrapping_add(1).max(1);
+        }
+        self.exited = state.exit;
+        self.wake = match state.flow {
+            Flow::Poll => Some(Instant::now()),
+            Flow::Wait => None,
+            Flow::WaitUntilMicros(delay) => Some(Instant::now() + Duration::from_micros(delay)),
+        };
+    }
+    pub fn read(&self, pixels: &mut [u8]) -> Result<(), String> {
+        self.session.read_rgba(pixels)
+    }
+    pub fn input(&mut self, input: Input) {
+        if self.session.awaiting_input_dialog() {
+            return;
+        }
+        self.session.on_input(input);
+        self.wake = Some(Instant::now());
+    }
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        self.session.pause_movies(paused);
+        self.input(Input::Focused(!paused));
+    }
+    pub fn close(&mut self) -> bool {
+        self.session.persist_and_quit()
+    }
+    pub fn debug_state(&self) -> String {
+        let (vm, host) = self.session.debug_state();
+        serde_json::json!({"engine":"majiro","width":self.width,"height":self.height,
+            "frame_serial":self.serial,"exited":self.exited,"input_dialog":self.session.awaiting_input_dialog(),
+            "vm":vm,"host":host}).to_string()
+    }
+    pub fn take_dialog(&mut self) -> Option<String> {
+        let (message, initial) = self.session.take_input_dialog()?;
+        Some(format!(
+            "{}\t{}\t{}",
+            self.title.replace('\t', " "),
+            message.replace('\t', " "),
+            initial
+        ))
+    }
+    pub fn answer_dialog(&mut self, value: &str) {
+        self.session.answer_input_dialog(value);
+        self.wake = Some(Instant::now());
+    }
+}
