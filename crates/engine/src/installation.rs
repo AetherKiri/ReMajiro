@@ -7,6 +7,8 @@ use std::{
 };
 
 mod edition_font;
+mod font_patch;
+pub use font_patch::FontPatch;
 mod license;
 pub use license::LicenseService;
 
@@ -23,6 +25,7 @@ pub struct Installation {
     pub executable_name: String,
     pub license_service: LicenseService,
     pub embedded_entries: usize,
+    pub font_patch: FontPatch,
     pub vfs: Vfs,
     pub profile: GameProfile,
     pub menu: Vec<formats::menu::MenuItem>,
@@ -91,6 +94,7 @@ impl Installation {
         let mut license_service = LicenseService::default();
         let mut executable_path = None;
         let mut embedded_entries = 0;
+        let mut font_patch = FontPatch::default();
         let mut dialogs = HashMap::new();
         let mut menus = HashMap::new();
         let mut config = "majiro.env".to_owned();
@@ -114,6 +118,7 @@ impl Installation {
                 config = name;
                 layout = version;
                 embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
+                if embedded_entries > 0 { font_patch = FontPatch::read(&bytes, root); }
                 executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 executable_path = Some(path);
                 license_service = LicenseService::from_image(&bytes);
@@ -183,6 +188,7 @@ impl Installation {
             executable_path,
             license_service,
             embedded_entries,
+            font_patch,
             dialogs,
             menu,
             profile,

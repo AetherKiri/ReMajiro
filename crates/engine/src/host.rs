@@ -467,6 +467,9 @@ impl EngineHost {
         self.texture_movie.pause(paused);
     }
     pub fn enable_background_image_decode(&mut self) { self.page_source.background_enabled = true; }
+    pub fn install_font_patch(&mut self, patch: crate::installation::FontPatch) {
+        self.text_renderer.font_patch = patch;
+    }
     pub fn set_text_encoding(&mut self, name: &str) -> Result<(),String> {
         self.text_renderer.encoding = crate::installation::text_codec(name)
             .ok_or_else(|| format!("Unsupported Majiro text encoding {name}"))?;
@@ -492,9 +495,10 @@ impl EngineHost {
                 let mut cache = formats::font_cache::FontCache::parse(bytes)?;
                 cache.antialiased = file.file_name()?.to_string_lossy().to_ascii_lowercase().starts_with("fca_");
                 Some(cache)
-            }).find(|c| c.matches(face, w, h))
+            }).find(|c| c.matches(face, w, h)).or_else(|| formats::font_cache::FontCache::empty(face,w,h))
         }).flatten();
-        self.text_renderer.set_native_cache(cache);
+        let proportional = self.forms.number("FC_PROPORTIONAL", 0) != 0;
+        self.text_renderer.set_native_cache(cache.map(|mut c| { c.proportional = proportional; c }));
     }
     pub fn take_input_dialog(&mut self) -> Option<(String,String)> { self.input_dialog.take() }
     pub fn forward_message_boxes(&mut self) { self.forward_message_boxes = true; }

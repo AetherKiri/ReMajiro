@@ -57,6 +57,11 @@ impl EngineHost {
         );
     }
     pub fn apply_environment_config(&mut self, environment: &HashMap<String, Vec<u8>>) {
+        self.text_renderer.configure_line_breaks(
+            self.forms.number("KINSOKU_TYPE", 0), self.forms.number("SPACEINDENT", 1) != 0,
+            self.forms.number("INDENTOFFSET", 0), environment.get("GYOUTOUKINSOKU").map(Vec::as_slice),
+            environment.get("GYOUMATUKINSOKU").map(Vec::as_slice),
+        );
         for (field, key) in [
             ("ISTALKMALE", b"talkmale".as_slice()),
             ("ISTALKFEMALE", b"talkfemale".as_slice()),

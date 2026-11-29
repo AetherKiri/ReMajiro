@@ -74,7 +74,7 @@ impl EmbeddedGame {
         if !Installation::probe(root) {
             return Err("Majiro scenario archive or start object is missing".into());
         }
-        let install = Installation::open(root, entry)?;
+        let mut install = Installation::open(root, entry)?;
         let encoding = if encoding.is_empty() {
             install.text_encoding(root)
         } else {
@@ -100,6 +100,7 @@ impl EmbeddedGame {
         host.forward_message_boxes();
         host.install_dialogs(install.dialogs, &install.environment);
         host.set_text_encoding(encoding)?;
+        host.install_font_patch(install.font_patch);
         host.change_cursor(b"cursor.cur");
         prepare_savedata(root, bank)?;
         host.set_save_dir(bank);

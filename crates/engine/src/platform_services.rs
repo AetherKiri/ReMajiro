@@ -52,8 +52,8 @@ pub fn format_save_last_write_time(modified: SystemTime) -> Option<String> {
 
 /// The desktop embedding supplies a hinted monochrome rasterizer. The font
 /// bytes must stay alive until the matching close call.
-pub type OpenCellFace = unsafe extern "C" fn(*const u8, usize, u32, i32, i32, bool) -> *mut std::ffi::c_void;
-pub type RenderCell = unsafe extern "C" fn(*mut std::ffi::c_void, u32, *mut u8, usize) -> i32;
+pub type OpenCellFace = unsafe extern "C" fn(*const u8, usize, u32, i32, i32, bool, bool, *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+pub type RenderCell = unsafe extern "C" fn(*mut std::ffi::c_void, u32, i32, *mut u8, usize) -> i32;
 pub type CloseCellFace = unsafe extern "C" fn(*mut std::ffi::c_void);
 pub struct CellServices { pub open: OpenCellFace, pub render: RenderCell, pub close: CloseCellFace }
 static CELLS: OnceLock<CellServices> = OnceLock::new();

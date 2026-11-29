@@ -39,7 +39,7 @@ fn font_directory(name: &str) -> bool {
 
 impl Installation {
     pub fn edition_font(
-        &self,
+        &mut self,
         encoding: &str,
         mut read_archive: impl FnMut(&Path, &mut dyn FnMut(&[u8])),
     ) -> Option<Font> {
@@ -79,6 +79,7 @@ impl Installation {
         paths.sort();
         let mut best = 0;
         let mut selected = None;
+        let mut packaged = None;
         for path in paths {
             let mut consider = |bytes: &[u8]| {
                 for index in 0..ttf_parser::fonts_in_collection(bytes)
@@ -109,6 +110,12 @@ impl Installation {
                                 ..FontSettings::default()
                             },
                         ) {
+                            if self.font_patch.face.is_none() {
+                                packaged = Some(super::font_patch::PackagedFace {
+                                    family: requested.clone(),
+                                    index, bytes: std::sync::Arc::from(bytes),
+                                });
+                            }
                             best = score;
                             selected = Some(font);
                         }
@@ -139,6 +146,7 @@ impl Installation {
                 break;
             }
         }
+        self.font_patch.packaged = packaged;
         selected
     }
 }

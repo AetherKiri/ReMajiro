@@ -1,5 +1,7 @@
 mod cached_cell;
 mod native_cell;
+mod line_breaks;
+use line_breaks::LineBreaks;
 use cached_cell::CachedCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -257,13 +259,15 @@ pub type TextTraceState = (
 );
 pub struct TextRenderer {
     pub(crate) encoding: &'static encoding_rs::Encoding,
+    pub(crate) font_patch: crate::installation::FontPatch,
     fonts: Vec<Font>,
     registered_faces: HashMap<String, usize>,
     font_cache: Option<formats::font_cache::FontCache>,
     font_source: Option<PathBuf>,
-    native_face: std::cell::OnceCell<Option<std::cell::RefCell<native_cell::NativeFace>>>,
+    native_face: Option<std::cell::RefCell<native_cell::NativeFace>>,
     cached_cells: Vec<Option<CachedCell>>,
     dialogue: DialogueState,
+    line_breaks: LineBreaks,
     fontout: HashMap<u32, FontoutState>,
     fontout_stack: HashMap<u32, Vec<FontoutState>>,
     pub(crate) font_quality: i32,
@@ -363,6 +367,7 @@ impl TextRenderer {
     pub(crate) fn from_fonts(fonts: Vec<Font>, font_source: Option<PathBuf>) -> Self {
         Self {
             encoding: encoding_rs::SHIFT_JIS,
+            font_patch: Default::default(),
             fonts,
             registered_faces: HashMap::new(),
             font_cache: None,
@@ -370,6 +375,7 @@ impl TextRenderer {
             native_face: Default::default(),
             cached_cells: Vec::new(),
             dialogue: DialogueState::default(),
+            line_breaks: LineBreaks::default(),
             fontout: HashMap::new(),
             fontout_stack: HashMap::new(),
             font_quality: 1,
@@ -425,18 +431,25 @@ impl TextRenderer {
         else if name.eq_ignore_ascii_case(b"Fuchidori") { self.fuchidori = enabled; }
         else if name.eq_ignore_ascii_case(b"FontShadow") { self.font_shadow = enabled; }
     }
+    pub(crate) fn configure_line_breaks(&mut self, mode: i32, indent: bool, offset: i32,
+        head: Option<&[u8]>, end: Option<&[u8]>) {
+        self.line_breaks = LineBreaks::new(self.encoding, mode, indent, offset, head, end);
+    }
     pub fn set_native_cache(&mut self, cache: Option<formats::font_cache::FontCache>) {
         self.glyph_cache.clear();
         self.cached_cells = cache.as_ref().map(|c| self.fonts.iter()
             .map(|font| CachedCell::measure(c, font, self.encoding)).collect()).unwrap_or_default();
-        self.native_face.take();
+        // Resolve the platform face at cache selection, before the first line
+        // needs a missing cell. This also keeps font file I/O out of text layout.
+        self.native_face = cache.as_ref()
+            .and_then(|c| native_cell::NativeFace::open(c, self.encoding, self.font_source.as_deref(), &self.font_patch))
+            .map(std::cell::RefCell::new);
         self.font_cache = cache;
     }
-    fn generate_missing_cell(&self, ch: char) -> Option<(usize,std::sync::Arc<[u8]>)> {
+    fn generate_missing_cell(&self, ch: char, code: u16) -> Option<(usize,std::sync::Arc<[u8]>)> {
         let cache = self.font_cache.as_ref()?;
-        let face = self.native_face.get_or_init(|| native_cell::NativeFace::open(cache,self.encoding,
-            self.font_source.as_deref()).map(std::cell::RefCell::new)).as_ref()?;
-        face.borrow_mut().cell(ch,cache.height as usize / 4)
+        let face = self.native_face.as_ref()?;
+        face.borrow_mut().cell(self.font_patch.glyph(ch),code < 256, cache.height as usize / 4)
     }
     fn native_code(&self, ch: char, style: &FontStyle) -> Option<u16> {
         if self.font_quality == 0 { return None; }
@@ -579,32 +592,29 @@ impl TextRenderer {
                 .dialogue
                 .base_x
                 .saturating_add(self.dialogue.box_width.max(0));
-            let over_width = self.dialogue.box_width > 0
-                && self.dialogue.x.saturating_add(advance) > right;
-            if over_width && !is_line_head_prohibited(ch) {
-                if self.dialogue.pending.len() > line_start {
-                    let move_open = self
-                        .dialogue
-                        .pending
-                        .last()
-                        .is_some_and(|glyph| is_line_end_prohibited(glyph.ch));
-                    if move_open {
-                        let mut glyph = self.dialogue.pending.pop().expect("last glyph");
-                        self.dialogue.newline();
-                        line_start = self.dialogue.pending.len();
+            let remaining = right.saturating_sub(self.dialogue.x);
+            let on_line = &self.dialogue.pending[line_start..];
+            if self.dialogue.box_width > 0 {
+                if let Some(move_count) = self.line_breaks.break_before(
+                    remaining, advance, style.width, ch, on_line,
+                ) {
+                    // The native line collector can return the last one or two
+                    // characters to the input when a break falls near punctuation.
+                    let moved = self.dialogue.pending.len() - move_count;
+                    self.dialogue.newline();
+                    line_start = moved;
+                    for glyph in &mut self.dialogue.pending[moved..] {
                         glyph.x = self.dialogue.x;
                         glyph.y = self.dialogue.y;
-                        let moved_advance = self.measure_advance(glyph.ch, &style);
-                        self.dialogue.x = self.dialogue.x.saturating_add(moved_advance);
-                        self.dialogue.pending.push(glyph);
-                    } else {
-                        self.dialogue.newline();
-                        line_start = self.dialogue.pending.len();
+                        glyph.page_index = self.dialogue.layout_page;
+                        self.dialogue.x = self.dialogue.x.saturating_add(glyph.advance);
                     }
-                } else {
-                    self.dialogue.newline();
-                    line_start = self.dialogue.pending.len();
                 }
+            }
+            if self.dialogue.hanging_indent != 0
+                && self.dialogue.x == self.dialogue.base_x.saturating_add(self.dialogue.hanging_indent)
+                && matches!(ch, ' ' | '\u{3000}') {
+                continue;
             }
             self.dialogue
                 .pending
@@ -623,12 +633,12 @@ impl TextRenderer {
                     page_index: self.dialogue.layout_page,
                 });
             self.dialogue.x = self.dialogue.x.saturating_add(advance.max(1));
-            if ch == '「' || (extended_brackets && matches!(ch, '（' | '『')) {
+            if self.line_breaks.indent && (ch == '「' || (extended_brackets && matches!(ch, '（' | '『'))) {
                 self.dialogue.hanging_indent = self
                     .dialogue
                     .x
                     .saturating_sub(self.dialogue.base_x)
-                    .max(0);
+                    .saturating_add(self.line_breaks.offset);
             } else if ch == '」' || (extended_brackets && matches!(ch, '）' | '』')) {
                 self.dialogue.hanging_indent = 0;
             }
@@ -647,7 +657,7 @@ impl TextRenderer {
             if let Some((width, _)) = self.font_cache.as_ref().and_then(|cache| cache.glyph(code)) {
                 return width as i32;
             }
-            if let Some((width,_)) = self.generate_missing_cell(ch) { return width as i32; }
+            if let Some((width,_)) = self.generate_missing_cell(ch, code) { return width as i32; }
             if let Some(cell) = index.and_then(|i| self.cached_cells.get(i).copied().flatten())
                 .and_then(|cell| cell.for_ideograph(ch)) {
                 return cell.advance;
@@ -655,7 +665,7 @@ impl TextRenderer {
         }
         index.map(|i| &self.fonts[i])
             .map(|font| {
-                (font.metrics(ch, style.size.max(1) as f32).advance_width
+                (font.metrics(self.font_patch.glyph(ch), style.size.max(1) as f32).advance_width
                     * style.horizontal_scale())
                     .ceil() as i32
             })
@@ -663,6 +673,7 @@ impl TextRenderer {
             .max(1)
     }
     fn font_index(&self, ch: char, style: &FontStyle) -> Option<usize> {
+        let ch = self.font_patch.glyph(ch);
         if !self.registered_faces.is_empty() {
             let name = self.encoding.decode(c_bytes(&style.face)).0;
             if let Some(&index) = self.registered_faces.get(&name.to_ascii_lowercase()) {
@@ -678,6 +689,9 @@ impl TextRenderer {
         glyph: &PendingGlyph,
         raster_scale: f32,
     ) -> std::sync::Arc<RasterGlyph> {
+        let source = glyph.ch;
+        let mapped = PendingGlyph { ch: self.font_patch.glyph(source), ..*glyph };
+        let glyph = &mapped;
         let dilate = self.font_bold || glyph.pseudo_bold;
         let key = GlyphRasterKey {
             native_code: glyph.native_code,
@@ -694,9 +708,8 @@ impl TextRenderer {
         }
         let font = &self.fonts[font_index];
         let cached = glyph.native_code.and_then(|code| self.font_cache.as_ref()?.glyph(code));
-        let generated = if cached.is_none() && glyph.native_code.is_some() {
-            self.generate_missing_cell(glyph.ch)
-        } else { None };
+        let generated = glyph.native_code.filter(|_| cached.is_none())
+            .and_then(|code| self.generate_missing_cell(source, code));
         let cached = cached.or_else(||generated.as_ref().map(|(w,b)|(*w,b.as_ref())));
         let mut raster = if let Some((width, ink)) = cached {
             let scale = (raster_scale.round() as usize).clamp(1, 8);
@@ -1515,13 +1528,6 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 fn is_sjis_lead(byte: u8) -> bool {
     matches!(byte, 0x81..= 0x9F | 0xE0..= 0xFC)
 }
-fn is_line_end_prohibited(ch: char) -> bool {
-    "「『（【'\"〔［｛〈《".contains(ch)
-}
-fn is_line_head_prohibited(ch: char) -> bool {
-    "ー、。，．」』）？！ぁぃぅぇぉっゃゅょゎァィゥェォャュョヮヵヶ゛゜ゝゞヽヾ〟・…：；‐】〕］｝〉"
-        .contains(ch)
-}
 fn resolve_font_path(requested: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = requested {
         return path.is_file().then(|| path.to_path_buf());
@@ -1611,15 +1617,20 @@ fn blend_mask(
                 continue;
             }
             let dst = ((py as u32 * width + px as u32) * 4) as usize;
-            let old_alpha = pixels[dst + 3] as u16;
-            let src_alpha = coverage as u16;
-            let out_alpha = src_alpha + old_alpha * (255 - src_alpha) / 255;
-            for channel in 0..3 {
-                let old = pixels[dst + channel] as u16;
-                pixels[dst + channel] = ((u16::from(rgb[channel]) * src_alpha
-                    + old * (255 - src_alpha)) / 255) as u8;
+            // Original pages store transparency and accumulate it independently
+            // from the three color channels. Both kernels use 8-bit fixed point.
+            let keep = 256 - u16::from(coverage);
+            let transparency = u16::from(255 - pixels[dst + 3]);
+            pixels[dst + 3] = 255 - ((transparency * keep) >> 8) as u8;
+            if keep <= 2 {
+                pixels[dst..dst + 3].copy_from_slice(&rgb);
+            } else if keep < 255 {
+                for channel in 0..3 {
+                    let old = u16::from(pixels[dst + channel]);
+                    pixels[dst + channel] = ((u16::from(rgb[channel]) * (257 - keep)
+                        + old * keep) >> 8) as u8;
+                }
             }
-            pixels[dst + 3] = out_alpha.min(255) as u8;
             changed = true;
         }
     }
@@ -1627,3 +1638,12 @@ fn blend_mask(
 }
 
 
+#[cfg(test)]
+mod mask_tests {
+    #[test]
+    fn antialiased_color_and_transparency_follow_separate_native_kernels() {
+        let mut page = [64, 128, 192, 0, 10, 20, 30, 127, 0, 0, 0, 0, 255, 255, 255, 255];
+        super::blend_mask(&mut page, 4, 1, 0, 0, 4, 1, &[128, 1, 254, 128], 0x00ff_8040);
+        assert_eq!(page, [64, 128, 224, 128, 10, 20, 30, 128, 64, 128, 255, 254, 159, 192, 255, 255]);
+    }
+}

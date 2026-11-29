@@ -8,6 +8,7 @@ pub struct FontCache {
     data_len: usize,
     name_len: usize,
     pub antialiased: bool,
+    pub proportional: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -19,6 +20,15 @@ fn word(bytes: &[u8], offset: usize) -> Option<u32> {
 }
 
 impl FontCache {
+    /// A fresh installation has the cache geometry before it has any saved cells.
+    pub fn empty(face: &[u8], width: u32, height: u32) -> Option<Self> {
+        if face.is_empty() || face.len() >= 260 || !(1..=4096).contains(&width)
+            || !(4..=4096).contains(&height) || height % 4 != 0 {
+            return None;
+        }
+        Some(Self { bytes: face.to_vec(), name_len: face.len(), data_len: 0,
+            antialiased: false, proportional: false, width, height })
+    }
     pub fn parse(bytes: Vec<u8>) -> Option<Self> {
         let name_len = bytes.get(..260)?.iter().position(|&v| v == 0)?;
         let width = word(&bytes, 260)?;
@@ -35,6 +45,7 @@ impl FontCache {
         Some(Self {
             bytes,
             antialiased: false,
+            proportional: false,
             name_len,
             width,
             height,
