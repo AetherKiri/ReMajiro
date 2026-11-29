@@ -49,6 +49,16 @@ impl EngineHost {
             self.forms.waiting = false;
         }
     }
+    pub(super) fn request_native_help(&mut self) {
+        let Some(raw) = self.forms.environment.get("HELP_FILE") else { return };
+        let name = self.text_renderer.encoding.decode(raw).0;
+        if name.is_empty() || name.eq_ignore_ascii_case("none") { return; }
+        if name.starts_with("https://") || name.starts_with("http://") {
+            self.document_requests.push_back(("runtime_open_url", name.into_owned()));
+        } else if let Some(path) = self.vfs.installed_document(&name) {
+            self.document_requests.push_back(("majiro_open_manual", path.to_string_lossy().into_owned()));
+        }
+    }
     fn available_font_faces(&self, current: &str, mode: i32) -> Vec<String> {
         let mut faces = self.forms.script_faces.clone();
         if let Some(os) = crate::platform_services::desktop() {

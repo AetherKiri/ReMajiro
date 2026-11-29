@@ -223,6 +223,9 @@ impl EmbeddedGame {
         if let Some(form) = self.session.take_native_form() {
             return Some(("runtime_form", form));
         }
+        if let Some(document) = self.session.take_document_request() {
+            return Some(document);
+        }
         if let Some(dialog) = self.session.take_file_dialog() {
             return Some(dialog);
         }

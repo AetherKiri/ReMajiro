@@ -7,7 +7,7 @@ use crate::vfs::Vfs;
 use crate::video::{MoviePlayer, MovieTarget};
 use crate::Instant;
 use formats::save::SavLayout;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vm::host::{
@@ -314,6 +314,7 @@ pub struct EngineHost {
     forms: forms::Forms,
     waiting_message: bool,
     message_result: Option<bool>,
+    document_requests: VecDeque<(&'static str, String)>,
     file_dialog: Option<(&'static str, String)>,
     waiting_export: bool,
     export_result: Option<Option<PathBuf>>,
@@ -491,6 +492,9 @@ impl EngineHost {
         self.dialog_result.is_some() || self.message_result.is_some() ||
             self.export_result.is_some() || self.forms.has_response()
     }
+    pub fn take_document_request(&mut self) -> Option<(&'static str, String)> {
+        self.document_requests.pop_front()
+    }
     pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.file_dialog.take() }
     #[cfg(not(target_arch = "wasm32"))]
     fn choose_file(&mut self, operation: &'static str, suggested_name: String) -> Option<Option<PathBuf>> {
@@ -614,6 +618,7 @@ impl EngineHost {
             forms: Default::default(),
             waiting_message: false,
             message_result: None,
+            document_requests: VecDeque::new(),
             file_dialog: None,
             waiting_export: false,
             export_result: None,

@@ -1,5 +1,13 @@
 use super::*;
 impl Host for EngineHost {
+    fn open_help(&mut self) {
+        self.request_native_help();
+    }
+    fn open_http(&mut self, suffix: &[u8]) {
+        let suffix = suffix.split(|&b| b == 0).next().unwrap_or_default();
+        let name = self.text_renderer.encoding.decode(suffix).0;
+        self.document_requests.push_back(("runtime_open_url", format!("http://{name}")));
+    }
     fn dialog_input(&mut self, message: &[u8], initial: &[u8]) -> Option<Vec<u8>> {
         if let Some(answer) = self.dialog_result.take() { return Some(answer); }
         if !self.awaiting_dialog {

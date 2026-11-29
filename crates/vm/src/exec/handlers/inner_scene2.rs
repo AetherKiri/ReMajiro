@@ -26,7 +26,7 @@ pub(super) const HASHES: &[u32] = &[
     0x95FF28F2, 0xDD2056F6, 0x221C2CC2, 0x42D7C922, 0x4D849AA6, 0xC438BA98, 0xDACA10AF,
     0xE3605CFA, 0x9A1ACECA, 0xCD290AEF, 0x4D2D4277, 0x4B306C5C, 0x81CE0485, 0x8C7F4C1E,
     0x9EF1DDC3, 0xBC42CA9A, 0xC102BCC3, 0xC68C011A, 0xF3D276F1, 0xFAC4F361,
-    0x4EA2D1FC, 0xE90E0A19, 0x978047DB,
+    0x4EA2D1FC, 0xE90E0A19, 0x978047DB, 0x8EB8F951,
 ];
 impl crate::exec::Vm {
     pub(super) fn handle_inner_scene2<H: Host>(
@@ -242,6 +242,11 @@ impl crate::exec::Vm {
             }
             0xC438BA98 => {
                 host.save_finish_command();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x8EB8F951 => {
+                host.open_help();
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

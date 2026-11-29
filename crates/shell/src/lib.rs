@@ -536,6 +536,9 @@ impl GameSession {
     pub fn take_native_form(&mut self) -> Option<String> { self.host.take_native_form() }
     pub fn take_window_topmost(&mut self) -> Option<bool> { self.host.take_window_topmost() }
     pub fn answer_native_form(&mut self, response: &str) { self.host.answer_native_form(response); }
+    pub fn take_document_request(&mut self) -> Option<(&'static str, String)> {
+        self.host.take_document_request()
+    }
     pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.host.take_file_dialog() }
     pub fn take_cursor_request(&mut self) -> Option<(&'static str, String)> { self.host.take_cursor_request() }
     pub fn answer_export(&mut self, path: Option<std::path::PathBuf>) { self.host.answer_export(path); }

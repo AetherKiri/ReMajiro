@@ -325,6 +325,26 @@ impl Vfs {
         }
         None
     }
+    pub(crate) fn installed_document(&self, name: &str) -> Option<PathBuf> {
+        let root = self.base_path.as_ref()?.canonicalize().ok()?;
+        if name.starts_with(['/', '\\']) || name.contains(':') { return None; }
+        let mut path = root.clone();
+        for part in name.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".") {
+            if part == ".." { return None; }
+            let exact = path.join(part);
+            path = if exact.exists() {
+                exact
+            } else {
+                let folded = part.to_lowercase();
+                std::fs::read_dir(&path).ok()?.flatten()
+                    .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == folded)?.path()
+            };
+        }
+        let path = path.canonicalize().ok()?;
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        let document = matches!(extension.as_str(), "txt" | "htm" | "html" | "pdf" | "rtf" | "hlp" | "chm");
+        (path.starts_with(root) && path.is_file() && document).then_some(path)
+    }
     pub fn find_path(&self, name: &str) -> Option<PathBuf> {
         if let Some(path) = self.changes.read().unwrap_or_else(|p| p.into_inner()).pictures.get(&name.to_lowercase()) {
             return Some(path.clone());

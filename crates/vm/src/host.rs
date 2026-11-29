@@ -528,6 +528,7 @@ pub trait Host {
     fn refresh_platform_menu(&mut self) {
         eprintln!("[SYS] refresh_platform_menu");
     }
+    fn open_help(&mut self) {}
     fn open_http(&mut self, suffix: &[u8]) {
         eprintln!("[SYS] open_http {:?}", String::from_utf8_lossy(suffix));
     }
