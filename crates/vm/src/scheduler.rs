@@ -26,25 +26,21 @@ impl Vm {
         if self.quit_requested {
             return Ok(SchedSignal::QuitRequested);
         }
-        if !self.scheduler_no_present {
-            host.begin_scheduler_tick();
-        }
-        self.wake_waiting_contexts(host.get_timestamp());
-        self.process_pending_context_phases();
-        self.propagate_parent_transitions();
-        let snapshot_len = self.suspended_ctxs.len();
-        let mut snapshot_cursor = snapshot_len;
-        let mut active_slice = None;
+        let (mut snapshot_cursor, mut active_slice) = match self.schedule_resume.take() {
+            Some(previous) => previous,
+            None => {
+                if !self.scheduler_no_present {
+                    host.begin_scheduler_tick();
+                }
+                self.wake_waiting_contexts(host.get_timestamp());
+                self.process_pending_context_phases();
+                self.propagate_parent_transitions();
+                (self.suspended_ctxs.len(), None)
+            }
+        };
         let slice = self.schedule_wall_slice;
         let pass_started = slice.map(|_| web_time::Instant::now());
-        for step in 0..budget {
-            if step & 0x3FF == 0x3FF {
-                if let (Some(deadline), Some(start)) = (slice, pass_started) {
-                    if start.elapsed() >= deadline {
-                        return Ok(SchedSignal::TimeSliced);
-                    }
-                }
-            }
+        for _ in 0..budget {
             if active_slice.is_some_and(|idx| !self.is_ctx_runnable(idx)) {
                 active_slice = None;
             }
@@ -66,6 +62,12 @@ impl Vm {
             let Some(ctx_idx) = active_slice else {
                 return Ok(self.scheduler_turn_complete_signal());
             };
+            if let (Some(deadline), Some(start)) = (slice, pass_started) {
+                if start.elapsed() >= deadline {
+                    self.schedule_resume = Some((snapshot_cursor, active_slice));
+                    return Ok(SchedSignal::TimeSliced);
+                }
+            }
             if ctx_idx != self.current_ctx {
                 self.switch_ctx(ctx_idx);
             }
@@ -74,6 +76,10 @@ impl Vm {
             }
             match self.step(host)? {
                 StepResult::Continue => {}
+                StepResult::AwaitResource => {
+                    self.schedule_resume = Some((snapshot_cursor, active_slice));
+                    return Ok(SchedSignal::TimeSliced);
+                }
                 StepResult::Waiting => {
                     self.active_state = CtxState::Waiting;
                     active_slice = None;

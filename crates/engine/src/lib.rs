@@ -40,4 +40,5 @@ pub use render_model::{
 };
 pub use render_profile::{RenderProfileConfig, RenderProfileMode, RuntimeCpuTimings};
 pub use renderer::Renderer;
+pub use offscreen::PresentedScene;
 pub use vfs::Vfs;

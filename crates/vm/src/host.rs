@@ -247,6 +247,7 @@ pub trait Host {
     fn page_release(&mut self, page: u32) {
         eprintln!("[GFX] page_release page={}", page);
     }
+    fn prepare_page_file(&mut self, _filename: &[u8], _with_alpha: bool) -> bool { true }
     fn page_create_file(&mut self, filename: &[u8]) -> u32 {
         eprintln!("[GFX] page_create_file {:?}", String::from_utf8_lossy(filename));
         0
@@ -997,6 +998,7 @@ pub trait Host {
     fn set_render_mode(&mut self, w: i32, h: i32, scale_x: i32, scale_y: i32) {
         eprintln!("[GFX] set_render_mode {}x{} scale=({},{})", w, h, scale_x, scale_y);
     }
+    fn fullscreen_size(&mut self, width: i32, height: i32) -> (i32, i32) { (width, height) }
     fn client_size(&mut self) -> (i32, i32) { (self.get_render_width(), self.get_render_height()) }
     fn get_render_width(&mut self) -> i32 {
         1024

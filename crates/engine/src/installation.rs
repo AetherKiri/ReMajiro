@@ -7,6 +7,8 @@ use std::{
 };
 
 pub struct Installation {
+    pub executable_name: String,
+    pub embedded_entries: usize,
     pub vfs: Vfs,
     pub profile: GameProfile,
     pub dialogs: HashMap<String, formats::dialog::Dialog>,
@@ -56,7 +58,7 @@ impl Installation {
     }
 
     pub fn open(root: &Path, executable: Option<&Path>) -> Result<Self, String> {
-        let vfs = Vfs::installed(root)?;
+        let mut vfs = Vfs::installed(root)?;
         let mut candidates: Vec<PathBuf> = fs::read_dir(root)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -70,13 +72,15 @@ impl Installation {
             candidates.insert(0, root.join(entry));
         }
         let mut layout = SavLayout::OWARUSEKAI;
+        let mut executable_name = String::new();
+        let mut embedded_entries = 0;
         let mut dialogs = HashMap::new();
         let mut config = "majiro.env".to_owned();
         for path in candidates {
             if !fs::metadata(&path).is_ok_and(|f| f.is_file() && f.len() <= 64 * 1024 * 1024) {
                 continue;
             }
-            let Ok(bytes) = fs::read(path) else {
+            let Ok(bytes) = fs::read(&path) else {
                 continue;
             };
             let Some(version) = [SavLayout::RURI, SavLayout::FD, SavLayout::OWARUSEKAI]
@@ -91,6 +95,8 @@ impl Installation {
             if vfs.exists(&name) {
                 config = name;
                 layout = version;
+                embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
+                executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 for name in ["SELFONT", "CONFIG_ALL", "SUB_SPEEDCONFIG", "SUB_VOLUMECONFIG",
                              "SUB_SCREENOPTION", "SUB_SCREENOPTION_HALFHD", "SUB_SELFONT",
                              "VOLUMECONFIG", "SPEEDCONFIG"] {
@@ -143,6 +149,8 @@ impl Installation {
         };
         Ok(Self {
             vfs,
+            executable_name,
+            embedded_entries,
             dialogs,
             profile,
             environment,

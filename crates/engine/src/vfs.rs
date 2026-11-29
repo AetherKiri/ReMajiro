@@ -108,6 +108,12 @@ impl Vfs {
         }
         Ok(vfs)
     }
+    pub(crate) fn mount_executable_volumes(&mut self, image: &[u8], path: &Path) -> usize {
+        let volumes = ArcIndex::embedded_volumes(image, path);
+        let entries = volumes.iter().map(ArcIndex::entry_count).sum();
+        self.archives.splice(..0, volumes);
+        entries
+    }
     pub fn change_archive(&self, filename: &str, register: bool) -> bool {
         let filename = filename.rsplit(['/', '\\']).next().unwrap_or_default();
         let Some(stem) = Path::new(filename).file_stem().and_then(|s| s.to_str()) else { return false; };

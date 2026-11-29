@@ -3,6 +3,7 @@ use crate::host::Host;
 use crate::value::{Scope, Value};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x2159EBE0, 0xF63ED9AE, 0xDCC0D033,
     0x02026AC6, 0x067B44A4, 0x0692314A, 0x140C298E, 0x3D4B9052,
     0xE5DCEF92, 0xC692BE76, 0xBFA74901, 0x1F9F3D5A, 0xB1681699, 0xF9D94E91,
     0x86F0F608, 0xF6416E87,
@@ -37,6 +38,20 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x2159EBE0 | 0xF63ED9AE => {
+                let values = super::helpers::InnerArgs::new(args, count);
+                let (width, height) = host.fullscreen_size(values.int_or(0, 0), values.int_or(1, 0));
+                self.stack.push(Value::int(if hash == 0xF63ED9AE { width } else { height }));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xDCC0D033 => {
+                let message = format_native_values(args, count);
+                if host.message_box(0x10, &message).is_none() {
+                    return Some(Ok(InnerOutcome::Waiting));
+                }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x02026AC6 | 0x067B44A4 | 0x0692314A | 0x140C298E | 0x3D4B9052
             | 0xE5DCEF92 | 0xC692BE76 | 0xBFA74901 | 0xB1681699 => {
                 let (key, default): (&[u8], i32) = match hash {

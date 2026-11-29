@@ -1,5 +1,5 @@
 use engine::profile::GameProfile;
-use engine::{EngineBoot, EngineHost, Renderer, RuntimeCpuTimings};
+use engine::{EngineBoot, EngineHost, RenderFrame, Renderer, RuntimeCpuTimings};
 use formats::crypto::crc32;
 use vm::host::Host;
 use vm::{SchedSignal, Vm};
@@ -33,7 +33,7 @@ pub struct FrameOutcome {
 pub struct GameSession {
     vm: Box<Vm>,
     host: Box<EngineHost>,
-    renderer: Box<Renderer>,
+    output: FrameOutput,
     profile: GameProfile,
     step_budget: usize,
     boot_phase: BootPhase,
@@ -43,13 +43,23 @@ pub struct GameSession {
     post_load_refresh_pending: bool,
     loop_diag: LoopDiagnostics,
 }
+enum FrameOutput {
+    Window(Box<Renderer>),
+    Embedded(Option<(RenderFrame, RuntimeCpuTimings)>),
+}
 impl GameSession {
     pub fn bootstrap(
-        mut host: EngineHost,
+        host: EngineHost,
         renderer: Renderer,
         profile: &GameProfile,
         step_budget: usize,
     ) -> Self {
+        Self::start(host, FrameOutput::Window(Box::new(renderer)), profile, step_budget)
+    }
+    pub fn embedded(host: EngineHost, profile: &GameProfile, step_budget: usize) -> Self {
+        Self::start(host, FrameOutput::Embedded(None), profile, step_budget)
+    }
+    fn start(mut host: EngineHost, output: FrameOutput, profile: &GameProfile, step_budget: usize) -> Self {
         let mut vm = Vm::new();
         EngineBoot::init(&mut vm, Some(host.save_store().as_ref()));
         if sync_title_extra_unlock(&mut vm, profile) {
@@ -86,12 +96,12 @@ impl GameSession {
         );
         vm.push_frame(start_idx, init_offset, profile.entry_label)
             .expect("push start frame");
-        vm.set_schedule_wall_slice(Some(std::time::Duration::from_millis(8)));
+        vm.set_schedule_wall_slice(Some(std::time::Duration::from_millis(5)));
         eprintln!("[BOOT] start.mjo main entry at offset 0x{:X}", start_main_offset);
         Self {
             vm: Box::new(vm),
             host: Box::new(host),
-            renderer: Box::new(renderer),
+            output,
             profile: *profile,
             step_budget,
             boot_phase: BootPhase::Init,
@@ -143,6 +153,9 @@ impl GameSession {
             }
             self.loop_diag.signals[1] = self.loop_diag.signals[1].wrapping_add(1);
             no_present_drain_passes += 1;
+            if runtime_cpu.schedule_us >= 5_000 {
+                break Ok(SchedSignal::TimeSliced);
+            }
             if no_present_drain_passes >= MAX_NO_PRESENT_DRAIN_PASSES {
                 if engine::diag_log_enabled() {
                     eprintln!(
@@ -228,7 +241,10 @@ impl GameSession {
             }
             Ok(SchedSignal::TimeSliced) => {
                 self.loop_diag.signals[7] = self.loop_diag.signals[7].wrapping_add(1);
-                consume_scheduler_input_boundary = true;
+                // This is a host deadline inside the same native scheduler turn.
+                // Publishing a half-built menu or consuming its input here can
+                // change the script's visible result.
+                publish_frame = false;
                 next_flow = Flow::Poll;
             }
             Ok(SchedSignal::RootExited) => {
@@ -441,10 +457,18 @@ impl GameSession {
                 }
                 self.loop_diag.submits = self.loop_diag.submits.wrapping_add(1);
                 let submit_started = engine::Instant::now();
-                self.renderer.record_runtime_cpu(runtime_cpu);
-                if self.renderer.needs_present(&frame) {
-                    self.renderer.submit_frame(frame);
-                    outcome.present_submitted = true;
+                match &mut self.output {
+                    FrameOutput::Window(renderer) => {
+                        renderer.record_runtime_cpu(runtime_cpu);
+                        if renderer.needs_present(&frame) {
+                            renderer.submit_frame(frame);
+                            outcome.present_submitted = true;
+                        }
+                    }
+                    FrameOutput::Embedded(pending) => {
+                        *pending = Some((frame, runtime_cpu));
+                        outcome.present_submitted = true;
+                    }
                 }
                 if post_load_refresh_due {
                     self.post_load_refresh_pending = false;
@@ -476,23 +500,33 @@ impl GameSession {
                 _ => Flow::AnimationFrame,
             };
         }
-        if self.vm.native_fast_forward_active() {
+        if self.vm.native_fast_forward_active() || self.host.has_dialog_response() {
             outcome.flow = Flow::Poll;
         }
         self.loop_diag.report_if_due();
         outcome
     }
     pub fn draw(&mut self) {
+        let FrameOutput::Window(renderer) = &mut self.output else { return; };
         self.loop_diag.redraws = self.loop_diag.redraws.wrapping_add(1);
         let draw_started = engine::Instant::now();
-        self.renderer.draw_frame();
+        renderer.draw_frame();
         self.loop_diag.draw_us = self
             .loop_diag
             .draw_us
             .wrapping_add(draw_started.elapsed().as_micros());
     }
     pub fn read_rgba(&self, output: &mut [u8]) -> Result<(), String> {
-        self.renderer.read_rgba(output)
+        match &self.output {
+            FrameOutput::Window(renderer) => renderer.read_rgba(output),
+            FrameOutput::Embedded(_) => Err("embedded frames are read by the presentation worker".into()),
+        }
+    }
+    pub fn take_embedded_frame(&mut self) -> Option<(RenderFrame, RuntimeCpuTimings)> {
+        match &mut self.output {
+            FrameOutput::Embedded(frame) => frame.take(),
+            FrameOutput::Window(_) => None,
+        }
     }
     pub fn install_movie_players(&mut self, movie: Box<dyn engine::video::MoviePlayback>, texture: Box<dyn engine::video::MoviePlayback>) {
         self.host.install_movie_players(movie, texture);
@@ -515,7 +549,9 @@ impl GameSession {
         (self.vm.frame_probe_summary(), self.host.frame_probe_summary())
     }
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.renderer.resize(winit::dpi::PhysicalSize::new(width, height));
+        if let FrameOutput::Window(renderer) = &mut self.output {
+            renderer.resize(winit::dpi::PhysicalSize::new(width, height));
+        }
     }
     pub fn persist_and_quit(&mut self) -> bool {
         self.host.flush_export_files();

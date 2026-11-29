@@ -1,4 +1,5 @@
-use engine::{installation::Installation, EngineHost, Renderer};
+use engine::{installation::Installation, EngineHost};
+use presentation::Presentation;
 use shell::{Flow, GameSession};
 use std::{
     collections::VecDeque,
@@ -10,14 +11,18 @@ use vm::host::{Host, Input};
 
 mod ffi;
 mod media;
+mod presentation;
 
 pub struct EmbeddedGame {
     session: GameSession,
+    presentation: Presentation,
     pub width: u32,
     pub height: u32,
     pub serial: u64,
     pub exited: bool,
     pub title: String,
+    executable_name: String,
+    embedded_entries: usize,
     wake: Option<Instant>,
     paused: bool,
     requests: VecDeque<(&'static str, String)>,
@@ -79,6 +84,7 @@ impl EmbeddedGame {
         platform_desktop::audio::install();
         platform_desktop::movie::install();
         let mut host = EngineHost::with_profile(install.vfs, font, None, &profile)?;
+        host.enable_background_image_decode();
         if std::env::var_os("MAJIRO_RENDER_PROFILE").is_some() {
             host.enable_render_profiling();
         }
@@ -104,35 +110,38 @@ impl EmbeddedGame {
                 .collect();
             host.select_native_font_cache(&face, integer("FC_WIDTH"), integer("FC_HEIGHT"));
         }
-        let renderer = Renderer::offscreen(width, height)?;
-        let session = GameSession::bootstrap(host, renderer, &profile, 120_000);
+        let presentation = Presentation::open(width, height)?;
+        let session = GameSession::embedded(host, &profile, 120_000);
         Ok(Self {
             session,
+            presentation,
             width,
             height,
             serial: 0,
             exited: false,
             title,
+            executable_name: install.executable_name,
+            embedded_entries: install.embedded_entries,
             wake: Some(Instant::now()),
             paused: false,
             requests: VecDeque::new(),
         })
     }
-    pub fn tick(&mut self) {
-        if self.paused
+    pub fn tick(&mut self) -> Result<(), String> {
+        if !self.presentation.poll(&mut self.serial)?
+            || self.paused
             || self.exited
             || self.session.awaiting_input_dialog()
             || self.wake.is_none_or(|at| Instant::now() < at)
         {
-            return;
+            return Ok(());
         }
         // Script delays and animation timestamps are sampled at the beginning of the tick.
         // Rendering and readback consume part of this interval on the host display clock.
         let started = Instant::now();
         let state = self.session.on_frame();
-        if state.present_submitted {
-            self.session.draw();
-            self.serial = self.serial.wrapping_add(1).max(1);
+        if let Some((frame, timings)) = self.session.take_embedded_frame() {
+            self.presentation.submit(frame, timings)?;
         }
         if let Some((x, y)) = state.cursor_warp {
             self.requests.push_back((
@@ -164,9 +173,10 @@ impl EmbeddedGame {
             // rounds up on jittery refreshes, cutting smooth animation to 30 Hz.
             Flow::AnimationFrame => Some(started),
         };
+        Ok(())
     }
     pub fn read(&self, pixels: &mut [u8]) -> Result<(), String> {
-        self.session.read_rgba(pixels)
+        self.presentation.read(pixels)
     }
     pub fn input(&mut self, input: Input) {
         if self.session.awaiting_input_dialog()
@@ -189,6 +199,7 @@ impl EmbeddedGame {
         let (vm, host) = self.session.debug_state();
         let scene = self.session.host().provider_diagnostics();
         serde_json::json!({"engine":"majiro","width":self.width,"height":self.height,
+            "executable":self.executable_name,"embedded_entries":self.embedded_entries,
             "frame_serial":self.serial,"exited":self.exited,"input_dialog":self.session.awaiting_input_dialog(),
             "scene":scene,"vm":vm,"host":host}).to_string()
     }

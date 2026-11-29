@@ -2,7 +2,8 @@ use crate::render_model::{RenderFrame, RenderQuad};
 use crate::GpuContext;
 
 #[derive(Default)]
-struct PresentedScene {
+pub struct PresentedScene {
+    initialized: bool,
     display: Option<u32>,
     epoch: u64,
     offset: (i32, i32),
@@ -15,7 +16,7 @@ pub(crate) struct Offscreen {
     pub texture: wgpu::Texture,
     readback: wgpu::Buffer,
     pitch: u32,
-    presented: Option<PresentedScene>,
+    presented: PresentedScene,
 }
 
 impl Offscreen {
@@ -45,36 +46,44 @@ impl Offscreen {
             texture,
             readback,
             pitch,
-            presented: None,
+            presented: PresentedScene::default(),
         }
     }
 
     pub fn needs_present(&mut self, frame: &RenderFrame) -> bool {
+        self.presented.update(frame)
+    }
+}
+
+impl PresentedScene {
+    pub fn update(&mut self, frame: &RenderFrame) -> bool {
         let movie_revision = frame.movie.as_ref().map(|f| f.revision);
-        if let Some(previous) = &self.presented {
-            if frame.pages.is_empty()
-                && frame.page_ops.is_empty()
-                && frame.released_pages.is_empty()
-                && frame.marks.is_empty()
-                && previous.display == frame.display_page
-                && previous.epoch == frame.display_epoch
-                && previous.offset == frame.viewport_offset
-                && previous.movie_revision == movie_revision
-                && previous.quads == frame.quads
-                && previous.retained == frame.retained_pages
-            {
-                return false;
-            }
+        if self.initialized
+            && frame.pages.is_empty()
+            && frame.page_ops.is_empty()
+            && frame.released_pages.is_empty()
+            && frame.marks.is_empty()
+            && self.display == frame.display_page
+            && self.epoch == frame.display_epoch
+            && self.offset == frame.viewport_offset
+            && self.movie_revision == movie_revision
+            && self.quads == frame.quads
+            && self.retained == frame.retained_pages
+        {
+            return false;
         }
-        let previous = self.presented.get_or_insert_with(PresentedScene::default);
-        previous.display = frame.display_page;
-        previous.epoch = frame.display_epoch;
-        previous.offset = frame.viewport_offset;
-        previous.movie_revision = movie_revision;
-        previous.quads.clone_from(&frame.quads);
-        previous.retained.clone_from(&frame.retained_pages);
+        self.initialized = true;
+        self.display = frame.display_page;
+        self.epoch = frame.display_epoch;
+        self.offset = frame.viewport_offset;
+        self.movie_revision = movie_revision;
+        self.quads.clone_from(&frame.quads);
+        self.retained.clone_from(&frame.retained_pages);
         true
     }
+}
+
+impl Offscreen {
     pub fn read(&self, gpu: &GpuContext, output: &mut [u8]) -> Result<(), String> {
         let size = self.texture.size();
         let row = size.width as usize * 4;

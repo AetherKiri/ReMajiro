@@ -205,6 +205,30 @@ impl ArcIndex {
         )?;
         Ok(Self { memory, ..index })
     }
+    /// Some editions store normal resource volumes within their launch image.
+    /// Engine code also contains the ARC signature as a literal. Only accept
+    /// complete, nonempty indexes with readable payload ranges.
+    pub fn embedded_volumes(mut bytes: &[u8], image: &std::path::Path) -> Vec<Self> {
+        let signature = b"MajiroArcV";
+        let mut volumes = Vec::new();
+        while let Some(start) = bytes.iter().position(|&byte| byte == signature[0]) {
+            let candidate = &bytes[start..];
+            bytes = &candidate[1..];
+            if !candidate.starts_with(signature) {
+                continue;
+            }
+            let Ok(mut index) = Self::parse(candidate, image.to_owned(), candidate.len() as u64, None) else {
+                continue;
+            };
+            let Some(end) = index.files.values()
+                .filter_map(|file| (file.data_offset as usize).checked_add(file.data_size as usize))
+                .max() else { continue; };
+            index.memory = Some(candidate[..end].to_vec());
+            volumes.push(index);
+            bytes = &candidate[end..];
+        }
+        volumes
+    }
     pub fn from_remote(
         reader: std::sync::Arc<dyn crate::remote::RemoteReader>,
         name: &str,
@@ -294,7 +318,7 @@ impl ArcIndex {
             let data_size = match ver {
                 ArcVersion::V1 => {
                     let next = slip(table, (off + entry_size + hash_size) / 4) as u32;
-                    next.saturating_sub(data_offset)
+                    next.checked_sub(data_offset).ok_or_else(|| format!("entry {i} ends before its start"))?
                 }
                 _ => slip(table, (off + hash_size + 4) / 4) as u32,
             };
@@ -361,6 +385,38 @@ impl ArcIndex {
     }
     pub fn version(&self) -> ArcVersion {
         self.version
+    }
+}
+
+#[cfg(test)]
+mod embedded_tests {
+    use super::*;
+
+    fn volume(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = b"MajiroArcV1.000\0".to_vec();
+        let name = b"test.mjo\0";
+        let data = 44 + name.len() as u32;
+        for value in [1, 44, data, 0, data, 0, data + payload.len() as u32] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(name);
+        bytes.extend(payload);
+        bytes
+    }
+
+    #[test]
+    fn finds_only_complete_volumes_and_keeps_offsets_relative() {
+        let mut executable = b"MZ\0MajiroArcV3.000\0invalid metadata padding".to_vec();
+        executable.extend(volume(b"first"));
+        executable.extend(b"separator");
+        executable.extend(volume(b"second"));
+        let truncated = volume(b"incomplete");
+        executable.extend(&truncated[..truncated.len() - 1]);
+        let volumes = ArcIndex::embedded_volumes(&executable, std::path::Path::new("game.exe"));
+        assert_eq!(volumes.len(), 2);
+        assert_eq!(volumes[0].find("TEST.MJO").as_deref(), Some(b"first".as_slice()));
+        assert_eq!(volumes[1].find("test.mjo").as_deref(), Some(b"second".as_slice()));
+        assert_eq!(volumes[0].archive_stem(), "game");
     }
 }
 

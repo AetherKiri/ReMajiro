@@ -45,7 +45,7 @@ pub(super) fn native_8bit_sample(page: &Page, x: usize, y: usize) -> u8 {
         .as_ref()
         .and_then(|samples| samples.get(y * page.width as usize + x))
         .copied()
-        .unwrap_or(page.pixels[(y * page.width as usize + x) * 4])
+        .unwrap_or_else(|| page.pixels[(y * page.width as usize + x) * 4])
 }
 pub(super) fn sprite_source_rect(
     sprite: &Sprite,

@@ -276,6 +276,7 @@ pub struct Vm {
     >,
     pub(crate) native_mode_restore_auto: bool,
     pub(crate) schedule_wall_slice: Option<std::time::Duration>,
+    pub(crate) schedule_resume: Option<(usize, Option<usize>)>,
 }
 #[derive(Debug, Clone)]
 pub(crate) struct HostFuncReg {
@@ -600,6 +601,7 @@ impl Vm {
             readmarks: std::collections::HashMap::new(),
             native_mode_restore_auto: false,
             schedule_wall_slice: None,
+            schedule_resume: None,
         }
     }
     pub fn take_scene_cycle_preserve_audio(&mut self) -> bool {
@@ -625,6 +627,7 @@ impl Vm {
         self.next_function_id = 1;
         self.scene_transition_requested = false;
         self.scheduler_no_present = false;
+        self.schedule_resume = None;
         self.pending_save_snapshot = None;
         self.pending_load = None;
         self.quit_requested = false;
@@ -1148,8 +1151,15 @@ impl Vm {
                         "[INNER] {:08X} {}+0x{:X} argc={}", hash, script, start_ip, count
                     );
                 }
+                static TIMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let started = (*TIMED.get_or_init(|| std::env::var_os("MAJIRO_SLOW_CALLS").is_some()))
+                    .then(web_time::Instant::now);
                 let result = self
                     .dispatch_inner(hash, count, opcode == 0x835, host, start_ip)?;
+                if let Some(elapsed) = started.map(|t| t.elapsed()).filter(|t| t.as_millis() >= 3) {
+                    std::eprintln!("[Majiro timing] {hash:08X} {} {}us",
+                        crate::opcode::lookup_inner_opcode(hash).unwrap_or(""), elapsed.as_micros());
+                }
                 Ok(result)
             }
             0x830 => {
@@ -2325,6 +2335,7 @@ impl Default for Vm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepResult {
     Continue,
+    AwaitResource,
     Returned,
     Waiting,
     YieldNoPresent,

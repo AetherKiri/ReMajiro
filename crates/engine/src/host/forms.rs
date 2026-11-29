@@ -18,6 +18,7 @@ pub(super) struct Forms {
     pending_topmost: Option<bool>,
 }
 impl Forms {
+    pub(super) fn has_response(&self) -> bool { self.response.is_some() }
     pub(super) fn number(&self, name: &str, default: i32) -> i32 {
         self.environment
             .get(name)

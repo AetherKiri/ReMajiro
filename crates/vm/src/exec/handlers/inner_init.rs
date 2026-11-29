@@ -220,6 +220,9 @@ impl crate::exec::Vm {
             }
             0x57EFA275 => {
                 let filename = InnerArgs::new(args, count).bytes_or_empty(0);
+                if !host.prepare_page_file(filename, true) {
+                    return Some(InnerOutcome::AwaitResource);
+                }
                 let page = host.page_create_file_alpha(filename);
                 self.stack.push(Value::int(page as i32));
                 Some(InnerOutcome::Normal)

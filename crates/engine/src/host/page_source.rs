@@ -6,6 +6,7 @@ use crate::vfs::Vfs;
 use formats::image::parse_majiro_image_with_key;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::mpsc;
 #[derive(Clone)]
 pub(crate) struct CachedPageTemplate {
     pub(crate) resolved_name: String,
@@ -47,7 +48,36 @@ pub(crate) struct PageSource {
     page_cache_lru: VecDeque<usize>,
     pub(crate) alpha_composite_cache: HashMap<String, Arc<Vec<u8>>>,
     alpha_composite_cache_lru: VecDeque<String>,
+    pub(super) background_enabled: bool,
+    decoder: Option<PageDecoder>,
+    missing: Option<String>,
 }
+
+struct DecodeJob {
+    name: Vec<u8>,
+    key: [u8; 1024],
+}
+
+struct PageDecoder {
+    input: mpsc::Sender<DecodeJob>,
+    result: mpsc::Receiver<Option<CachedPageTemplate>>,
+    pending: Option<String>,
+}
+
+impl PageDecoder {
+    fn start(vfs: Arc<Vfs>, patch: Option<Arc<PatchBundle>>) -> Option<Self> {
+        let (input, jobs) = mpsc::channel::<DecodeJob>();
+        let (done, result) = mpsc::channel();
+        std::thread::Builder::new().name("Majiro image decoder".into()).spawn(move || {
+            for job in jobs {
+                let image = decode_page_template(&vfs, &job.key, patch.as_deref(), &job.name);
+                if done.send(image).is_err() { break; }
+            }
+        }).ok()?;
+        Some(Self { input, result, pending: None })
+    }
+}
+
 impl PageSource {
     pub(crate) fn new() -> Self {
         Self {
@@ -55,6 +85,52 @@ impl PageSource {
             page_cache_lru: VecDeque::new(),
             alpha_composite_cache: HashMap::new(),
             alpha_composite_cache_lru: VecDeque::new(),
+            background_enabled: false,
+            decoder: None,
+            missing: None,
+        }
+    }
+    pub(crate) fn clear(&mut self) {
+        let enabled = self.background_enabled;
+        *self = Self::new();
+        self.background_enabled = enabled;
+    }
+    pub(crate) fn prepare(&mut self, vfs: &Arc<Vfs>, key: &[u8; 1024],
+        patch: Option<&Arc<PatchBundle>>, filename: &[u8]) -> bool {
+        if !self.background_enabled { return true; }
+        let name = sjis_to_string(filename).to_lowercase();
+        if self.page_cache.contains_key(&name) || self.missing.as_ref() == Some(&name) {
+            return true;
+        }
+        if self.decoder.is_none() {
+            self.decoder = PageDecoder::start(Arc::clone(vfs), patch.cloned());
+        }
+        let Some(decoder) = &mut self.decoder else { self.background_enabled = false; return true; };
+        if decoder.pending.is_none() {
+            if decoder.input.send(DecodeJob { name: filename.to_vec(), key: *key }).is_err() {
+                self.background_enabled = false;
+                return true;
+            }
+            decoder.pending = Some(name.clone());
+        }
+        // Small controls usually decode within this budget, so they can be used
+        // in the same native turn. Large images resume the same instruction.
+        match decoder.result.recv_timeout(std::time::Duration::from_micros(500)) {
+            Ok(image) => {
+                let completed = decoder.pending.take().expect("decode was requested");
+                let requested = completed == name;
+                if let Some(template) = image {
+                    self.cache_template(completed, template);
+                } else {
+                    self.missing = Some(completed);
+                }
+                requested
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.background_enabled = false;
+                true
+            }
         }
     }
     pub(crate) fn contains_template(&self, name: &str) -> bool {
@@ -134,13 +210,21 @@ impl PageSource {
             self.touch_template(&template);
             return Some(template);
         }
-        let template = Arc::new(decode_page_template(vfs, rct_key, patch, filename)?);
-        self.page_cache.insert(name_lower, Arc::clone(&template));
+        if self.missing.as_ref() == Some(&name_lower) {
+            self.missing = None;
+            return None;
+        }
+        let template = decode_page_template(vfs, rct_key, patch, filename)?;
+        Some(self.cache_template(name_lower, template))
+    }
+    fn cache_template(&mut self, name: String, template: CachedPageTemplate) -> Arc<CachedPageTemplate> {
+        let template = Arc::new(template);
+        self.page_cache.insert(name, Arc::clone(&template));
         self.page_cache
             .insert(template.resolved_name.to_lowercase(), Arc::clone(&template));
         self.touch_template(&template);
         self.trim_template_cache();
-        Some(template)
+        template
     }
 }
 pub(crate) fn decode_page_template(

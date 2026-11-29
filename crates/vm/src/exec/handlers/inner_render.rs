@@ -385,6 +385,9 @@ impl crate::exec::Vm {
                     .first()
                     .and_then(|v| v.as_str_bytes())
                     .unwrap_or(&[]);
+                if !host.prepare_page_file(filename, false) {
+                    return Some(Ok(InnerOutcome::AwaitResource));
+                }
                 let page = host.page_create_file(filename);
                 eprintln!(
                     "[GFX] page_create_file {:?} → page {}",

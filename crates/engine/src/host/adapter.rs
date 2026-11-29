@@ -251,6 +251,21 @@ impl Host for EngineHost {
     fn page_set_draw_mode(&mut self, page: u32, mode: u32) {
         self.page_set_draw_mode_impl(page, mode)
     }
+    fn prepare_page_file(&mut self, filename: &[u8], with_alpha: bool) -> bool {
+        if !self.page_source.prepare(&self.vfs, &self.rct_key, self.patch.as_ref(), filename) {
+            return false;
+        }
+        if with_alpha {
+            let name = super::text_files::sjis_to_string(filename).to_lowercase();
+            let alpha = self.page_source.page_cache.get(&name)
+                .and_then(|template| self.paired_antidata_name(&template.resolved_name));
+            if let Some(alpha) = alpha {
+                let bytes = encoding_rs::SHIFT_JIS.encode(&alpha).0;
+                return self.page_source.prepare(&self.vfs, &self.rct_key, self.patch.as_ref(), &bytes);
+            }
+        }
+        true
+    }
     fn page_create_file(&mut self, filename: &[u8]) -> u32 {
         self.page_create_file_impl(filename)
     }
@@ -1092,6 +1107,9 @@ impl Host for EngineHost {
     fn client_size(&mut self) -> (i32, i32) {
         (self.client_size.0.min(i32::MAX as u32) as i32, self.client_size.1.min(i32::MAX as u32) as i32)
     }
+    fn fullscreen_size(&mut self, width: i32, height: i32) -> (i32, i32) {
+        self.native_fullscreen_size(width, height)
+    }
     fn get_render_height(&mut self) -> i32 {
         self.internal_h as i32
     }
@@ -1655,7 +1673,7 @@ impl Host for EngineHost {
         let Some(data) = formats::image::encode_rct(page.width, page.height, &page.pixels) else { return };
         let name = self.text_renderer.encoding.decode(raw).0;
         match self.vfs.write_picture(&name, &data) {
-            Ok(()) => self.page_source = PageSource::new(),
+            Ok(()) => self.page_source.clear(),
             Err(error) => eprintln!("[GFX] picture cache write failed: {error}"),
         }
     }
@@ -1767,7 +1785,7 @@ impl Host for EngineHost {
         let bytes = filename.split(|&v| v==0).next().unwrap_or_default();
         let filename = self.text_renderer.encoding.decode(bytes).0;
         if self.vfs.change_archive(&filename, register) {
-            self.page_source = PageSource::new();
+            self.page_source.clear();
         }
     }
     fn sprite_scale(&mut self, sprite: u32, horizontal: bool) -> f32 {

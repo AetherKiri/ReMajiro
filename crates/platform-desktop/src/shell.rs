@@ -59,6 +59,18 @@ mod macos {
             font_families: crate::fonts_macos::families,
             font_path: crate::fonts_macos::path,
             display_modes,
+            desktop_size: || {
+                #[link(name = "CoreGraphics", kind = "framework")]
+                extern "C" {
+                    fn CGMainDisplayID() -> u32;
+                    fn CGDisplayPixelsWide(display: u32) -> usize;
+                    fn CGDisplayPixelsHigh(display: u32) -> usize;
+                }
+                unsafe {
+                    let display = CGMainDisplayID();
+                    (CGDisplayPixelsWide(display) as i32, CGDisplayPixelsHigh(display) as i32)
+                }
+            },
             double_click_ms: || unsafe { (objc2_app_kit::NSEvent::doubleClickInterval() * 1000.0).round() as u32 },
             system_locale: || unsafe {
                 let locale = CFLocaleCopyCurrent();

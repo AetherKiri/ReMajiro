@@ -8,6 +8,7 @@ pub(crate) enum InnerOutcome {
     SelfManaged,
     Waiting,
     YieldNoPresent,
+    AwaitResource,
 }
 impl crate::exec::Vm {
     pub(crate) fn dispatch_inner<H: Host>(
@@ -42,6 +43,12 @@ impl crate::exec::Vm {
                     frame.cursor.ip = opcode_start_ip;
                 }
                 return Ok(StepResult::YieldNoPresent);
+            }
+            InnerOutcome::AwaitResource => {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.cursor.ip = opcode_start_ip;
+                }
+                return Ok(StepResult::AwaitResource);
             }
             InnerOutcome::Normal => StepResult::Continue,
         };

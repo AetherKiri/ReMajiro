@@ -12,6 +12,7 @@ pub struct DesktopServices {
     pub font_families: fn(bool, u16) -> Vec<String>,
     pub font_path: fn(&str) -> Option<std::path::PathBuf>,
     pub display_modes: fn() -> Vec<(i32, i32, i32)>,
+    pub desktop_size: fn() -> (i32, i32),
     pub double_click_ms: fn() -> u32,
     pub system_locale: fn() -> u32,
 }

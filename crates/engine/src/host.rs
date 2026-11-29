@@ -456,6 +456,7 @@ impl EngineHost {
         self.movie.pause(paused);
         self.texture_movie.pause(paused);
     }
+    pub fn enable_background_image_decode(&mut self) { self.page_source.background_enabled = true; }
     pub fn set_text_encoding(&mut self, name: &str) -> Result<(),String> {
         self.text_renderer.encoding = match name.to_ascii_uppercase().as_str() {
             "" | "CP932" => encoding_rs::SHIFT_JIS,
@@ -490,6 +491,10 @@ impl EngineHost {
     pub fn forward_message_boxes(&mut self) { self.forward_message_boxes = true; }
     pub fn take_message_box(&mut self) -> Option<(u32, String)> { self.message_box.take() }
     pub fn awaiting_input_dialog(&self) -> bool { self.awaiting_dialog || self.waiting_message || self.waiting_export || self.forms.waiting }
+    pub fn has_dialog_response(&self) -> bool {
+        self.dialog_result.is_some() || self.message_result.is_some() ||
+            self.export_result.is_some() || self.forms.has_response()
+    }
     pub fn take_file_dialog(&mut self) -> Option<(&'static str, String)> { self.file_dialog.take() }
     #[cfg(not(target_arch = "wasm32"))]
     fn choose_file(&mut self, operation: &'static str, suggested_name: String) -> Option<Option<PathBuf>> {
@@ -2248,7 +2253,7 @@ impl EngineHost {
         let stem = lower.strip_suffix(".rct")?;
         let candidate = format!("{stem}_.rc8");
         (self.page_source.contains_template(&candidate)
-            || self.vfs.find(&candidate).is_some())
+            || self.vfs.exists(&candidate))
             .then_some(candidate)
     }
     fn resolve_script(&mut self, name: &str) -> Option<LoadedScript> {

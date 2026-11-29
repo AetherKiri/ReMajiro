@@ -22,6 +22,42 @@ pub(super) struct Settings {
 }
 
 impl EngineHost {
+    pub(in crate::host) fn native_fullscreen_size(&self, width: i32, height: i32) -> (i32, i32) {
+        let game = (self.internal_w as i32, self.internal_h as i32);
+        let detect = self.forms.number("DETECTWIDEMONITOR", 1) != 0;
+        let Some(os) = crate::platform_services::desktop() else { return (width, height); };
+        let aspect = |(w, h): (i32, i32)| match i64::from(w) * 100 / i64::from(h.max(1)) {
+            ..=135 => 0, 136..=174 => 1, _ => 2,
+        };
+        let class = if detect {
+            let manual = (self.config_load_impl(b"RegWidth3", 0), self.config_load_impl(b"RegHeight3", 0));
+            if manual.0 > 0 && manual.1 > 0 { return manual; }
+            let standard = self.forms.number("DEFAULTISWIDE", i32::from(aspect(game) == 0)) != 0;
+            self.config_load_impl(b"FullScWide5", if standard { 0 } else { aspect((os.desktop_size)()) })
+        } else { 0 };
+        let order: &[i32] = match class { 1 => &[1, 2, 0], 2 => &[2, 1, 0], _ => &[0] };
+        let modes = (os.display_modes)();
+        let select = |minimum: (i32, i32)| {
+            order.iter().find_map(|&class| {
+                let mut best = None;
+                for &(w, h, _) in &modes {
+                    let fits = w >= minimum.0 && h >= minimum.1 && w <= 10000 && h <= 10000;
+                    if fits && aspect((w, h)) == class && best.is_none_or(|(bw,bh)| w <= bw && h <= bh) {
+                        best = Some((w,h));
+                    }
+                }
+                best
+            })
+        };
+        let requested = (width, height);
+        select(requested).unwrap_or_else(|| {
+            let fallback = match self.config_load_impl(b"RegSyukusyou", 0) {
+                1 => (1024, 576), 2 => (800, 450), _ => return requested,
+            };
+            select(fallback).unwrap_or(fallback)
+        })
+    }
+
     pub(in crate::host) fn show_settings(&mut self, kind: SettingsDialog) -> bool {
         if let Some(reply) = self.forms.response.take() {
             if let Some(settings) = self.forms.settings.take() {

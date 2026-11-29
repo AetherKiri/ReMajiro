@@ -94,14 +94,7 @@ pub unsafe extern "C" fn mj_close(game: *mut EmbeddedGame, err: *mut c_char, cap
 }
 #[no_mangle]
 pub unsafe extern "C" fn mj_tick(game: &mut EmbeddedGame, err: *mut c_char, cap: usize) -> bool {
-    guarded(
-        || {
-            game.tick();
-            Ok(())
-        },
-        err,
-        cap,
-    )
+    guarded(|| game.tick(), err, cap)
 }
 #[no_mangle]
 pub extern "C" fn mj_set_client_size(game: &mut EmbeddedGame, width: u32, height: u32) {
@@ -158,17 +151,22 @@ pub unsafe extern "C" fn mj_take_request(
     operation_cap: usize,
     argument: *mut c_char,
     argument_cap: usize,
-) -> bool {
+) -> usize {
     catch_unwind(AssertUnwindSafe(|| {
         if let Some((name, value)) = game.take_request() {
+            if operation_cap <= name.len() || argument_cap <= value.len() {
+                let required = name.len().max(value.len()) + 1;
+                game.requests.push_front((name, value));
+                return required;
+            }
             copy(name, operation, operation_cap);
             copy(&value, argument, argument_cap);
-            true
+            1
         } else {
-            false
+            0
         }
     }))
-    .unwrap_or(false)
+    .unwrap_or(0)
 }
 #[no_mangle]
 pub unsafe extern "C" fn mj_answer_export(
