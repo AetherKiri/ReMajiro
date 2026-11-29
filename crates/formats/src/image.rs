@@ -42,6 +42,18 @@ mod rct_export_tests {
             assert_eq!((read.width, read.height, read.pixels), (width, height, pixels));
         }
     }
+
+    #[test]
+    fn retail_short_rct_keeps_the_decoded_pixels_and_black_tail() {
+        // The localized settings sheets end at a complete literal run, two pixels early.
+        let stream = [11, 22, 33, 0, 44, 55, 66];
+        assert_eq!(
+            majiro_decompress_rct(&stream, 4, 4).unwrap(),
+            [11, 22, 33, 44, 55, 66, 0, 0, 0, 0, 0, 0]
+        );
+        assert!(majiro_decompress_rct(&stream[..6], 4, 4).is_err());
+        assert!(majiro_decompress_rct(&stream, 20, 20).is_err());
+    }
 }
 #[derive(Debug, Clone)]
 pub struct MajiroImage {
@@ -469,6 +481,12 @@ pub fn majiro_decompress_rct(
     ];
     while out_pos < output_size {
         if in_pos >= compressed.len() {
+            // The native RCT reader allocates 32 extra input bytes. Some shipped
+            // sheets end on an opcode boundary and use that margin for the last
+            // black pixels. A zero literal costs four bytes (opcode plus BGR).
+            if output_size - out_pos <= (32 / 4) * 3 {
+                break;
+            }
             return Err(ImageError::DecompressError("premature end of input".into()));
         }
         let cmd = compressed[in_pos];

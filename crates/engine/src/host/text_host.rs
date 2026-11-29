@@ -108,6 +108,12 @@ impl EngineHost {
         flags: i32,
         face: &[u8],
     ) {
+        let requested_face = face.split(|&b| b == 0).next().unwrap_or_default();
+        let (w, h) = ((width.max(0) as u32).saturating_mul(4), (size.max(0) as u32).saturating_mul(4));
+        if !self.text_renderer.cache_matches(requested_face, w, h)
+            && self.cache_files.contains_key(&(requested_face.to_ascii_lowercase(), w, h)) {
+            self.select_native_font_cache(requested_face, width, size);
+        }
         self.text_renderer.set_font(size, width, line_height, flags, face);
         let (decoded, _, _) = encoding_rs::SHIFT_JIS
             .decode(face.split(|byte| *byte == 0).next().unwrap_or_default());

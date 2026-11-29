@@ -446,6 +446,9 @@ impl TextRenderer {
             .map(std::cell::RefCell::new);
         self.font_cache = cache;
     }
+    pub(crate) fn cache_matches(&self, face: &[u8], width: u32, height: u32) -> bool {
+        self.font_cache.as_ref().is_some_and(|cache| cache.matches(face, width, height))
+    }
     fn generate_missing_cell(&self, ch: char, code: u16) -> Option<(usize,std::sync::Arc<[u8]>)> {
         let cache = self.font_cache.as_ref()?;
         let face = self.native_face.as_ref()?;

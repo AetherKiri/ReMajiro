@@ -341,7 +341,7 @@ pub struct EngineHost {
     ir_replay_messages: Vec<crate::patch::Message>,
     ir_display_messages: Vec<crate::patch::Message>,
     text_renderer: TextRenderer,
-    cache_files: Vec<std::path::PathBuf>,
+    cache_files: HashMap<(Vec<u8>, u32, u32), Vec<PathBuf>>,
     audio: AudioBackend,
     movie: MoviePlayer,
     texture_movie: MoviePlayer,
@@ -490,7 +490,7 @@ impl EngineHost {
                     return Some(cache);
                 }
             }
-            self.cache_files.iter().filter_map(|file| {
+            self.cache_files.get(&(face.to_ascii_lowercase(), w, h)).into_iter().flatten().filter_map(|file| {
                 let bytes = std::fs::read(file).ok()?;
                 let mut cache = formats::font_cache::FontCache::parse(bytes)?;
                 cache.antialiased = file.file_name()?.to_string_lossy().to_ascii_lowercase().starts_with("fca_");
@@ -656,7 +656,7 @@ impl EngineHost {
             ir_replay_messages: Vec::new(),
             ir_display_messages: Vec::new(),
             text_renderer,
-            cache_files: Vec::new(),
+            cache_files: HashMap::new(),
             audio: AudioBackend::new(),
             movie: MoviePlayer::new(),
             texture_movie: MoviePlayer::new(),
@@ -786,11 +786,24 @@ impl EngineHost {
     pub fn set_save_dir(&mut self, path: impl Into<PathBuf>) {
         let path = path.into();
         self.vfs.set_picture_dir(&path.join("picture-cache"));
-        self.cache_files = std::fs::read_dir(&path).into_iter().flatten().filter_map(Result::ok)
-            .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("fcd"))
-                && p.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)).collect();
-        self.cache_files.sort();
+        self.cache_files.clear();
+        self.add_font_cache_directory(&path);
         self.set_save_store(Arc::new(FsStore::new(path)));
+    }
+    pub fn add_font_cache_directory(&mut self, directory: &Path) {
+        use std::io::Read;
+        let mut files: Vec<_> = std::fs::read_dir(directory).into_iter().flatten().filter_map(Result::ok)
+            .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("fcd"))).collect();
+        files.sort();
+        for path in files {
+            let Ok(mut file) = std::fs::File::open(&path) else { continue };
+            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024) { continue; }
+            let mut header = [0; 268];
+            if file.read_exact(&mut header).is_err() { continue; }
+            let Some((face, w, h)) = formats::font_cache::FontCache::identity(&header) else { continue };
+            let paths = self.cache_files.entry((face.to_ascii_lowercase(), w, h)).or_default();
+            if !paths.contains(&path) { paths.push(path); }
+        }
     }
     pub fn set_client_size(&mut self, width: u32, height: u32) {
         if width != 0 && height != 0 { self.client_size = (width, height); }

@@ -29,17 +29,18 @@ impl FontCache {
         Some(Self { bytes: face.to_vec(), name_len: face.len(), data_len: 0,
             antialiased: false, proportional: false, width, height })
     }
+    pub fn identity(header: &[u8]) -> Option<(&[u8], u32, u32)> {
+        let name_len = header.get(..260)?.iter().position(|&v| v == 0)?;
+        let width = word(header, 260)?;
+        let height = word(header, 264)?;
+        (name_len != 0 && (1..=4096).contains(&width) && (4..=4096).contains(&height)
+            && height % 4 == 0).then_some((&header[..name_len], width, height))
+    }
     pub fn parse(bytes: Vec<u8>) -> Option<Self> {
-        let name_len = bytes.get(..260)?.iter().position(|&v| v == 0)?;
-        let width = word(&bytes, 260)?;
-        let height = word(&bytes, 264)?;
+        let (name, width, height) = Self::identity(&bytes)?;
+        let name_len = name.len();
         let data_len = word(&bytes, HEADER - 8)? as usize;
-        if name_len == 0
-            || !(1..=4096).contains(&width)
-            || !(4..=4096).contains(&height)
-            || height % 4 != 0
-            || data_len > bytes.len().checked_sub(HEADER)?
-        {
+        if data_len > bytes.len().checked_sub(HEADER)? {
             return None;
         }
         Some(Self {

@@ -104,6 +104,8 @@ impl EmbeddedGame {
         host.change_cursor(b"cursor.cur");
         prepare_savedata(root, bank)?;
         host.set_save_dir(bank);
+        // Imported progress can omit the original installation's font caches.
+        host.add_font_cache_directory(&root.join("savedata"));
         host.apply_environment_config(&install.environment);
         host.install_window_menu(install.menu);
         if let Some(name) = install.environment.get("FC_NAME") {

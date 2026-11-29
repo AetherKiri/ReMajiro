@@ -65,6 +65,9 @@ pub struct Installation {
 }
 impl Installation {
     pub fn text_encoding(&self, root: &Path) -> &'static str {
+        if let Some(encoding) = self.font_patch.script_encoding {
+            return encoding;
+        }
         let translated = ["TITLEBAR", "APPNAME"]
             .iter()
             .filter_map(|key| self.environment.get(*key))
@@ -151,6 +154,7 @@ impl Installation {
                 embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
                 if embedded_entries > 0 { font_patch = FontPatch::read(&bytes, root); }
                 executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                font_patch.apply_longinus(root, &executable_name);
                 executable_path = Some(path);
                 license_service = LicenseService::from_image(&bytes);
                 for name in ["MAJIRO_MAIN", "MAJIRO_MAIN_NEKO", "MAJIRO_MAIN_AKA_EXT", "MAJIRO_MAIN_AKA",
