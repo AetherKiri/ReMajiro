@@ -1,5 +1,5 @@
 use crate::host::{Host, TextRenderAction};
-use crate::text::{tokenize, ControlCode, ControlCodeKind, TextToken};
+use crate::text::{tokenize_encoded, ControlCode, ControlCodeKind, TextToken};
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
@@ -407,7 +407,7 @@ impl crate::exec::Vm {
             if state.rendering || !self.text.pending_render_line.is_empty() {
                 if !state.rendering {
                     if let Some((name, remainder)) = crate::exec::split_name_popup(
-                        &self.text.pending_render_line,
+                        &self.text.pending_render_line, host.script_text_encoding(),
                     ) {
                         self.text.pending_render_line = remainder;
                         let name_value = if self.use_localized_first_line(host) {
@@ -439,7 +439,7 @@ impl crate::exec::Vm {
                             code_crc32: 0,
                         });
                     let start_y = host.get_text_pos_y();
-                    let markers = crate::exec::inline_record_markers(&bytes);
+                    let markers = crate::exec::inline_record_markers(&bytes, host.script_text_encoding());
                     host.text_line(&site, &bytes);
                     self.text
                         .update_inline_records(
@@ -497,7 +497,7 @@ impl crate::exec::Vm {
                 state.first_record = false;
                 continue;
             }
-            let control = tokenize(&payload)
+            let control = tokenize_encoded(host.script_text_encoding(), &payload)
                 .into_iter()
                 .find_map(|token| match token {
                     TextToken::Control(control) => Some(control),

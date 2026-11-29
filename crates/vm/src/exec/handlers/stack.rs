@@ -1,17 +1,18 @@
-use super::helpers::sjis_mbsicmp;
+use super::helpers::mbcs_compare;
 use crate::exec::{StepResult, VmError};
 use crate::value::Value;
 impl crate::exec::Vm {
     pub(crate) fn exec_stack_binop(
         &mut self,
         opcode: u16,
+        encoding: &'static encoding_rs::Encoding,
     ) -> Result<StepResult, VmError> {
         use crate::value::{TAG_FLOAT, TAG_INT};
         let is_str_variant = matches!(
             opcode, 0x11A | 0x13A | 0x142 | 0x14A | 0x152 | 0x15A | 0x162
         );
         if is_str_variant {
-            return self.exec_stack_binop_str(opcode);
+            return self.exec_stack_binop_str(opcode, encoding);
         }
         let a = self.stack.pop().ok_or(VmError::StackUnderflow)?;
         if self.stack.is_empty() {
@@ -102,6 +103,7 @@ impl crate::exec::Vm {
     pub(crate) fn exec_stack_binop_str(
         &mut self,
         opcode: u16,
+        encoding: &'static encoding_rs::Encoding,
     ) -> Result<StepResult, VmError> {
         let a = self.stack.pop().ok_or(VmError::StackUnderflow)?;
         let b = self.stack.pop().ok_or(VmError::StackUnderflow)?;
@@ -119,7 +121,7 @@ impl crate::exec::Vm {
                 self.stack.push(Value::string(cat));
             }
             _ => {
-                let cmp = sjis_mbsicmp(&b_bytes, &a_bytes);
+                let cmp = mbcs_compare(encoding, &b_bytes, &a_bytes);
                 let truthy = match opcode {
                     0x13A => cmp <= 0,
                     0x142 => cmp < 0,

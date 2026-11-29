@@ -1,13 +1,84 @@
-const fn is_sjis_lead(b: u8) -> bool {
-    (b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC)
-}
-fn sjis_inc(bytes: &[u8], i: usize) -> usize {
-    if i < bytes.len() && is_sjis_lead(bytes[i]) {
-        (i + 2).min(bytes.len())
-    } else {
-        (i + 1).min(bytes.len())
+use encoding_rs::{Encoding, BIG5, EUC_JP, EUC_KR, GB18030, GBK, SHIFT_JIS, UTF_8};
+use std::borrow::Cow;
+
+/// Advance over one encoded character before interpreting any ASCII-valued
+/// trail byte as a path separator or an inline control.
+pub fn encoded_char_width(encoding: &'static Encoding, bytes: &[u8]) -> usize {
+    let Some(&first) = bytes.first() else { return 0 };
+    if first < 0x80 || encoding.is_single_byte() {
+        return 1;
     }
+    let width = if encoding == SHIFT_JIS {
+        if matches!(first, 0x81..=0x9f | 0xe0..=0xfc) { 2 } else { 1 }
+    } else if encoding == GB18030 && bytes.get(1).is_some_and(u8::is_ascii_digit) {
+        4
+    } else if encoding == GBK || encoding == GB18030 || encoding == BIG5 || encoding == EUC_KR {
+        if (0x81..=0xfe).contains(&first) { 2 } else { 1 }
+    } else if encoding == UTF_8 {
+        match first {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 1,
+        }
+    } else if encoding == EUC_JP {
+        match first {
+            0x8f => 3,
+            0x8e | 0xa1..=0xfe => 2,
+            _ => 1,
+        }
+    } else {
+        1
+    };
+    width.min(bytes.len())
 }
+
+pub fn encoded_char_indices<'a>(encoding: &'static Encoding, bytes: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let start = pos;
+        pos += encoded_char_width(encoding, &bytes[pos..]);
+        (start < bytes.len()).then_some(start)
+    })
+}
+
+/// Quote pairs can request record boundaries or change hanging indentation.
+/// Work on decoded characters so these markers cannot match across two glyphs.
+pub struct InlineText<'a> {
+    pub text: Cow<'a, str>,
+    pub open: bool,
+    pub close: bool,
+    pub extended: bool,
+}
+
+pub fn inline_text(line: &str) -> InlineText<'_> {
+    let mut text = Cow::Borrowed(line);
+    let mut open = false;
+    let mut close = false;
+    let mut extended = false;
+    for (pattern, replacement, starts) in [
+        ("「（", "（", true), ("「『", "『", true),
+        ("）」", "）", false), ("』」", "』", false),
+        ("」」", "", true), ("「「", "", false),
+    ] {
+        while let Some(at) = text.find(pattern) {
+            text.to_mut().replace_range(at..at + pattern.len(), replacement);
+            open |= starts;
+            close |= !starts;
+            extended |= !replacement.is_empty();
+        }
+    }
+    if text.contains('|') {
+        text = Cow::Owned(text.replace('|', " "));
+    }
+    if text.contains('‰') {
+        text = Cow::Owned(text.replace('‰', "　"));
+    }
+    open |= text.contains('「');
+    close |= text.contains('」');
+    InlineText { text, open, close, extended }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ControlCodeKind {
@@ -211,6 +282,10 @@ pub enum TextToken {
 }
 pub const ESCAPE: u8 = 0x5C;
 pub fn tokenize(bytes: &[u8]) -> Vec<TextToken> {
+    tokenize_encoded(SHIFT_JIS, bytes)
+}
+
+pub fn tokenize_encoded(encoding: &'static Encoding, bytes: &[u8]) -> Vec<TextToken> {
     let mut out = Vec::new();
     let mut text_run: Vec<u8> = Vec::new();
     let mut i = 0;
@@ -233,7 +308,7 @@ pub fn tokenize(bytes: &[u8]) -> Vec<TextToken> {
                         {
                             break;
                         }
-                        i = sjis_inc(bytes, i);
+                        i += encoded_char_width(encoding, &bytes[i..]);
                     }
                     i
                 }
@@ -242,7 +317,7 @@ pub fn tokenize(bytes: &[u8]) -> Vec<TextToken> {
             i = payload_end;
             out.push(TextToken::Control(ControlCode { kind, payload }));
         } else {
-            let next = sjis_inc(bytes, i);
+            let next = i + encoded_char_width(encoding, &bytes[i..]);
             text_run.extend_from_slice(&bytes[i..next]);
             i = next;
         }

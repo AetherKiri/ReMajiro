@@ -33,12 +33,12 @@ impl EngineHost {
                 }
             }
             None => {
-                for token in vm::text::tokenize(bytes) {
+                for token in vm::text::tokenize_encoded(self.text_renderer.encoding, bytes) {
                     match token {
                         vm::text::TextToken::Text(text) => {
                             parts
                                 .push(
-                                    vm::host::LocalizedLinePart::Text(sjis_to_string(&text)),
+                                    vm::host::LocalizedLinePart::Text(self.text_renderer.encoding.decode(&text).0.into_owned()),
                                 )
                         }
                         vm::text::TextToken::Control(control) => {

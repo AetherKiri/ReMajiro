@@ -1294,10 +1294,10 @@ fn output_gain(volume: i32) -> f32 {
 }
 fn resolve_audio_name(vfs: &Vfs, raw_name: &[u8]) -> Option<Vec<u8>> {
     let raw_name = raw_name.split(|byte| *byte == 0).next().unwrap_or(raw_name);
-    let bare = raw_name
-        .rsplit(|byte| *byte == b'/' || *byte == b'\\')
-        .next()
-        .unwrap_or(raw_name);
+    let basename = vm::text::encoded_char_indices(SHIFT_JIS, raw_name)
+        .filter(|&i| matches!(raw_name[i], b'/' | b'\\'))
+        .last().map_or(0, |i| i + 1);
+    let bare = &raw_name[basename..];
     let stem = bare
         .iter()
         .rposition(|byte| *byte == b'.')
@@ -1322,3 +1322,18 @@ fn resolve_audio(vfs: &Vfs, raw_name: &[u8]) -> Option<ResolvedAudio> {
     Some(ResolvedAudio { name, data })
 }
 
+
+#[cfg(test)]
+mod filename_tests {
+    use super::*;
+
+    #[test]
+    fn sound_names_preserve_a_shift_jis_trail_backslash() {
+        let name = "カーソルが項目に触れたとき";
+        let filename = format!("{name}.wav");
+        let vfs = Vfs::from_memory(vec![(filename.clone(), vec![1, 2, 3])]).unwrap();
+        let qualified = format!("se\\{name}");
+        let raw = SHIFT_JIS.encode(&qualified).0;
+        assert_eq!(resolve_audio_name(&vfs, &raw).unwrap(), SHIFT_JIS.encode(&filename).0.as_ref());
+    }
+}

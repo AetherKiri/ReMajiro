@@ -1,7 +1,7 @@
 use crate::exec::VmError;
 use crate::host::Host;
 use crate::value::Value;
-use super::helpers::{decode_sjis_lossy, sjis_mbsicmp, utf8_override_text, InnerArgs};
+use super::helpers::{mbcs_compare, utf8_override_text, InnerArgs};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
     0x3A49E325, 0xAAB68E6D, 0x7FCF3C82, 0xE2413EF9, 0x5BBAE511,
@@ -31,6 +31,7 @@ impl crate::exec::Vm {
         hash: u32,
         count: usize,
         _has_retval: bool,
+        encoding: &'static encoding_rs::Encoding,
         args: &[Value],
     ) -> Option<Result<InnerOutcome, VmError>> {
         let top = |k: usize| -> usize { count.saturating_sub(1).saturating_sub(k) };
@@ -57,7 +58,7 @@ impl crate::exec::Vm {
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
                 self.stack
-                    .push(Value::int(crate::formats_crc32(&mbcs_tolower(src)) as i32));
+                    .push(Value::int(crate::formats_crc32(&mbcs_tolower(encoding, src)) as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x3A49E325 | 0xAAB68E6D => {
@@ -107,7 +108,7 @@ impl crate::exec::Vm {
                     .get(top(0))
                     .and_then(Value::as_str_bytes)
                     .unwrap_or(&[]);
-                self.stack.push(Value::int(sjis_mbsicmp(left, right)));
+                self.stack.push(Value::int(mbcs_compare(encoding, left, right)));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x4F62152A => {
@@ -122,8 +123,8 @@ impl crate::exec::Vm {
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
                 let matched = native_tail_wildcard_compare(
-                    &mbcs_tolower(left),
-                    &mbcs_tolower(right),
+                    &mbcs_tolower(encoding, left),
+                    &mbcs_tolower(encoding, right),
                 );
                 self.stack.push(Value::int(if matched { -1 } else { 0 }));
                 Some(Ok(InnerOutcome::Normal))
@@ -178,7 +179,7 @@ impl crate::exec::Vm {
                     .and_then(Value::as_str_bytes)
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
-                self.stack.push(Value::string(mbcs_tolower(src)));
+                self.stack.push(Value::string(mbcs_tolower(encoding, src)));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x25401A1F => {
@@ -189,9 +190,9 @@ impl crate::exec::Vm {
                     .and_then(Value::as_str_bytes)
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
-                let chars = mbcs_len(src);
+                let chars = mbcs_len(encoding, src);
                 let start = chars.saturating_sub(length);
-                self.stack.push(Value::string(mbcs_substr(src, start, length)));
+                self.stack.push(Value::string(mbcs_substr(encoding, src, start, length)));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x05EA6E4D => {
@@ -206,7 +207,7 @@ impl crate::exec::Vm {
                     .and_then(|v| v.as_str_bytes())
                     .map(cstr_bytes)
                     .unwrap_or(&[]);
-                self.stack.push(Value::int(mbcs_len(src) as i32));
+                self.stack.push(Value::int(mbcs_len(encoding, src) as i32));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x6CFC884A => {
@@ -230,7 +231,7 @@ impl crate::exec::Vm {
                 let result = if length < 0 {
                     src.to_vec()
                 } else {
-                    mbcs_substr(src, 0, length as usize)
+                    mbcs_substr(encoding, src, 0, length as usize)
                 };
                 eprintln!(
                     "[STRMATH] str_left src={:?} len={} → {:?}",
@@ -382,7 +383,7 @@ impl crate::exec::Vm {
                     .and_then(|v| v.as_int())
                     .unwrap_or(0)
                     .max(0) as usize;
-                let sub = mbcs_substr(src, start, length);
+                let sub = mbcs_substr(encoding, src, start, length);
                 eprintln!(
                     "[STRMATH] str_mid src_len={} start={} len={} → {:?}", src.len(),
                     start, length, String::from_utf8_lossy(& sub)
@@ -399,7 +400,7 @@ impl crate::exec::Vm {
                     .get(top(0))
                     .and_then(|v| v.as_str_bytes())
                     .unwrap_or(&[]);
-                let pos = mbcs_find(haystack, needle);
+                let pos = mbcs_find(encoding, haystack, needle);
                 self.stack.push(Value::int(pos));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -459,7 +460,7 @@ impl crate::exec::Vm {
             }
             0x266A3C79 => {
                 let src = args.get(top(0)).and_then(|v| v.as_str_bytes()).unwrap_or(&[]);
-                let out: Vec<u8> = mbcs_toupper(src);
+                let out: Vec<u8> = mbcs_toupper(encoding, src);
                 eprintln!(
                     "[STRMATH] str_toupper {:?} → {:?}", String::from_utf8_lossy(src),
                     String::from_utf8_lossy(& out)
@@ -483,75 +484,38 @@ impl crate::exec::Vm {
         }
     }
 }
-fn mbcs_substr(src: &[u8], start: usize, length: usize) -> Vec<u8> {
-    if let Ok(text) = std::str::from_utf8(src) {
-        if !text.is_ascii() {
-            return utf8_char_slice(text, start, length);
-        }
-    }
-    let mut idx = 0usize;
-    let mut chars_consumed = 0usize;
-    while chars_consumed < start && idx < src.len() {
-        let step = if is_sjis_lead(src[idx]) { 2 } else { 1 };
-        idx += step;
-        chars_consumed += 1;
-    }
-    if idx >= src.len() {
-        return Vec::new();
-    }
-    let take_start = idx;
-    let mut taken = 0usize;
-    while taken < length && idx < src.len() {
-        let step = if is_sjis_lead(src[idx]) { 2 } else { 1 };
-        idx = idx.saturating_add(step).min(src.len());
-        taken += 1;
-    }
-    src[take_start..idx].to_vec()
+fn mbcs_substr(encoding: &'static encoding_rs::Encoding, src: &[u8], start: usize, len: usize) -> Vec<u8> {
+    let src = cstr_bytes(src);
+    let encoding = if utf8_override_text(src).is_some() { encoding_rs::UTF_8 } else { encoding };
+    let mut starts = crate::text::encoded_char_indices(encoding, src);
+    let Some(begin) = starts.nth(start) else { return Vec::new() };
+    if len == 0 { return Vec::new(); }
+    let end = starts.nth(len - 1).unwrap_or(src.len());
+    src[begin..end].to_vec()
 }
+
 fn cstr_bytes(bytes: &[u8]) -> &[u8] {
     bytes.split(|&b| b == 0).next().unwrap_or(bytes)
 }
-fn mbcs_len(bytes: &[u8]) -> usize {
-    if let Some(text) = utf8_override_text(bytes) {
-        return text.chars().count();
-    }
-    let bytes = cstr_bytes(bytes);
-    let mut byte = 0usize;
-    let mut chars = 0usize;
-    while byte < bytes.len() {
-        byte += if is_sjis_lead(bytes[byte]) && byte + 1 < bytes.len() { 2 } else { 1 };
-        chars += 1;
-    }
-    chars
+
+fn mbcs_len(encoding: &'static encoding_rs::Encoding, bytes: &[u8]) -> usize {
+    if let Some(text) = utf8_override_text(bytes) { return text.chars().count(); }
+    crate::text::encoded_char_indices(encoding, cstr_bytes(bytes)).count()
 }
-fn mbcs_find(haystack: &[u8], needle: &[u8]) -> i32 {
+
+fn mbcs_find(encoding: &'static encoding_rs::Encoding, haystack: &[u8], needle: &[u8]) -> i32 {
     let haystack = cstr_bytes(haystack);
     let needle = cstr_bytes(needle);
-    if needle.is_empty() {
-        return 0;
+    if needle.is_empty() { return 0; }
+    let utf8_haystack = utf8_override_text(haystack);
+    let source_encoding = if utf8_haystack.is_some() { encoding_rs::UTF_8 } else { encoding };
+    if let Some(pos) = crate::text::encoded_char_indices(source_encoding, haystack)
+        .position(|i| haystack[i..].starts_with(needle)) {
+        return pos as i32;
     }
-    let mut byte = 0usize;
-    let mut char_index = 0i32;
-    while byte + needle.len() <= haystack.len() {
-        if &haystack[byte..byte + needle.len()] == needle {
-            return char_index;
-        }
-        byte
-            += if is_sjis_lead(haystack[byte]) && byte + 1 < haystack.len() {
-                2
-            } else {
-                1
-            };
-        char_index += 1;
-    }
-    cross_encoding_find(haystack, needle)
-}
-fn cross_encoding_find(haystack: &[u8], needle: &[u8]) -> i32 {
-    match (utf8_override_text(haystack), utf8_override_text(needle)) {
-        (Some(haystack_text), None) => {
-            text_find(haystack_text, &decode_sjis_lossy(needle))
-        }
-        (None, Some(needle_text)) => text_find(&decode_sjis_lossy(haystack), needle_text),
+    match (utf8_haystack, utf8_override_text(needle)) {
+        (Some(h), None) => text_find(h, &encoding.decode(needle).0),
+        (None, Some(n)) => text_find(&encoding.decode(haystack).0, n),
         _ => -1,
     }
 }
@@ -560,21 +524,6 @@ fn text_find(haystack: &str, needle: &str) -> i32 {
         Some(byte_pos) => haystack[..byte_pos].chars().count() as i32,
         None => -1,
     }
-}
-fn utf8_char_slice(text: &str, start: usize, length: usize) -> Vec<u8> {
-    let start_byte = match text.char_indices().nth(start) {
-        Some((i, _)) => i,
-        None => return Vec::new(),
-    };
-    let end_byte = text
-        .char_indices()
-        .nth(start.saturating_add(length))
-        .map_or(text.len(), |(i, _)| i);
-    text.as_bytes()[start_byte..end_byte].to_vec()
-}
-#[inline]
-fn is_sjis_lead(b: u8) -> bool {
-    (0x81..=0x9F).contains(&b) || (0xE0..=0xFC).contains(&b)
 }
 #[inline]
 fn clamp_byte(x: i32) -> i32 {
@@ -609,27 +558,22 @@ fn parse_atoi(s: &[u8]) -> i32 {
     }
     (sign as i64 * acc) as i32
 }
-fn mbcs_toupper(s: &[u8]) -> Vec<u8> {
-    mbcs_ascii_case(s, |b| b.to_ascii_uppercase())
+fn mbcs_toupper(encoding: &'static encoding_rs::Encoding, bytes: &[u8]) -> Vec<u8> {
+    mbcs_ascii_case(encoding, bytes, u8::to_ascii_uppercase)
 }
-fn mbcs_tolower(s: &[u8]) -> Vec<u8> {
-    mbcs_ascii_case(s, |b| b.to_ascii_lowercase())
+
+fn mbcs_tolower(encoding: &'static encoding_rs::Encoding, bytes: &[u8]) -> Vec<u8> {
+    mbcs_ascii_case(encoding, bytes, u8::to_ascii_lowercase)
 }
-fn mbcs_ascii_case(s: &[u8], fold: impl Fn(u8) -> u8) -> Vec<u8> {
-    let mut out = Vec::with_capacity(s.len());
-    let mut index = 0;
-    while index < s.len() {
-        let byte = s[index];
-        if is_sjis_lead(byte) && index + 1 < s.len() {
-            out.extend_from_slice(&s[index..index + 2]);
-            index += 2;
-        } else {
-            out.push(fold(byte));
-            index += 1;
-        }
+
+fn mbcs_ascii_case(encoding: &'static encoding_rs::Encoding, bytes: &[u8], fold: fn(&u8) -> u8) -> Vec<u8> {
+    let mut output = bytes.to_vec();
+    for i in crate::text::encoded_char_indices(encoding, bytes) {
+        output[i] = fold(&bytes[i]);
     }
-    out
+    output
 }
+
 fn native_tail_wildcard_compare(left: &[u8], right: &[u8]) -> bool {
     let mut li = 0isize;
     let mut ri = 0isize;

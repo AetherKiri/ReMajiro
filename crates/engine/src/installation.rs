@@ -20,6 +20,37 @@ pub(crate) fn text_codec(name: &str) -> Option<&'static encoding_rs::Encoding> {
     }
 }
 
+fn parse_environment(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
+    let mut environment = HashMap::new();
+    for line in bytes.split(|&b| b == b'\n') {
+        let line = line.trim_ascii();
+        if line.starts_with(b"//") {
+            continue;
+        }
+        let Some(end) = line.iter().position(u8::is_ascii_whitespace) else {
+            continue;
+        };
+        let Ok(key) = std::str::from_utf8(&line[..end]) else {
+            continue;
+        };
+        let value = line[end..].trim_ascii();
+        // A comment may follow a value. Spaces inside titles, labels and paths
+        // belong to the field, including the text used to detect its code page.
+        let end = value
+            .windows(2)
+            .enumerate()
+            .find_map(|(i, pair)| {
+                (pair == b"//" && (i == 0 || value[i - 1].is_ascii_whitespace())).then_some(i)
+            })
+            .unwrap_or(value.len());
+        let value = value[..end].trim_ascii_end();
+        if !value.is_empty() {
+            environment.insert(key.to_owned(), value.to_vec());
+        }
+    }
+    environment
+}
+
 pub struct Installation {
     pub executable_path: Option<PathBuf>,
     pub executable_name: String,
@@ -139,21 +170,7 @@ impl Installation {
         let bytes = vfs
             .find(&config)
             .ok_or_else(|| format!("Majiro environment {config} is missing"))?;
-        let mut environment = HashMap::new();
-        for line in bytes.split(|&c| c == b'\n') {
-            let mut words = line
-                .split(|c| c.is_ascii_whitespace())
-                .filter(|v| !v.is_empty());
-            let (Some(key), Some(value)) = (words.next(), words.next()) else {
-                continue;
-            };
-            if key.starts_with(b"//") {
-                continue;
-            }
-            if let Ok(key) = std::str::from_utf8(key) {
-                environment.insert(key.to_owned(), value.to_vec());
-            }
-        }
+        let environment = parse_environment(&bytes);
         let menu_name = [("NEKOMENU","MAJIRO_MAIN_NEKO"), ("AKAEXTMENU","MAJIRO_MAIN_AKA_EXT"),
             ("AKAMENU","MAJIRO_MAIN_AKA"), ("STLMENU","MAJIRO_MAIN_STL"), ("10MILEMENU","MAJIRO_MAIN_10MILE"),
             ("NOCONFIG","MAJIRO_MAIN_NOCONFIG"), ("USEEXTRASETUP","MAJIRO_MAIN_EXTRAMENU")]
@@ -194,5 +211,24 @@ impl Installation {
             profile,
             environment,
         })
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+    #[test]
+    fn environment_preserves_localized_titles_spaces_and_inline_urls() {
+        let title = encoding_rs::GBK
+            .encode("『Example Re:Collect』全线中文测试版")
+            .0;
+        let mut env = b"// TITLEBAR ignored\r\nTITLEBAR  ".to_vec();
+        env.extend_from_slice(&title);
+        env.extend_from_slice(b"\r\nVOICEVOL  850\t// max 1000\r\nHELP_FILE https://example.com/game notes.pdf\r\nUNUSED // note\r\n");
+        let fields = parse_environment(&env);
+        assert_eq!(&fields["TITLEBAR"], title.as_ref());
+        assert_eq!(&fields["VOICEVOL"], b"850");
+        assert_eq!(&fields["HELP_FILE"], b"https://example.com/game notes.pdf");
+        assert!(!fields.contains_key("UNUSED"));
     }
 }

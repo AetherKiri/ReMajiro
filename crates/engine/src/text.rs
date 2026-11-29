@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use fontdue::{Font, FontSettings};
 use vm::host::TextRenderAction;
-use vm::text::{tokenize, ControlCode, ControlCodeKind, TextToken};
+use vm::text::{inline_text, tokenize_encoded, ControlCode, ControlCodeKind, TextToken};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FontoutBox {
     pub width: Option<i32>,
@@ -534,15 +534,15 @@ impl TextRenderer {
         self.dialogue.y = y;
     }
     pub fn consume_line(&mut self, bytes: &[u8]) -> String {
-        let tokens = tokenize(bytes);
+        let tokens = tokenize_encoded(self.encoding, bytes);
         let mut readable = String::new();
         for token in tokens {
             match token {
                 TextToken::Text(raw) => {
-                    let raw = transform_inline_bytes(c_bytes(&raw));
-                    let (decoded, _, _) = self.encoding.decode(&raw.bytes);
-                    readable.push_str(&decoded);
-                    self.push_text(&decoded, raw.extended_brackets);
+                    let decoded = self.encoding.decode(c_bytes(&raw)).0;
+                    let line = inline_text(&decoded);
+                    readable.push_str(&line.text);
+                    self.push_text(&line.text, line.extended);
                 }
                 TextToken::Control(control) => self.consume_control(&control),
             }
@@ -1465,68 +1465,6 @@ fn push_outline(out: &mut Vec<(i32, i32, u32)>, distance: i32, color: u32) {
         (0, distance, color),
         (distance, distance, color),
     ]);
-}
-struct InlineBytes {
-    bytes: Vec<u8>,
-    extended_brackets: bool,
-}
-fn transform_inline_bytes(bytes: &[u8]) -> InlineBytes {
-    const OPEN_QUOTE: &[u8] = &[0x81, 0x75];
-    const CLOSE_QUOTE: &[u8] = &[0x81, 0x76];
-    const OPEN_PAREN: &[u8] = &[0x81, 0x69];
-    const CLOSE_PAREN: &[u8] = &[0x81, 0x6A];
-    const OPEN_DOUBLE: &[u8] = &[0x81, 0x77];
-    const CLOSE_DOUBLE: &[u8] = &[0x81, 0x78];
-    let mut bytes = bytes.to_vec();
-    let mut extended = false;
-    for pattern in [
-        [OPEN_QUOTE, OPEN_PAREN].concat(),
-        [OPEN_QUOTE, OPEN_DOUBLE].concat(),
-    ] {
-        while let Some(index) = find_bytes(&bytes, &pattern) {
-            bytes.drain(index..index + 2);
-            extended = true;
-        }
-    }
-    for pattern in [
-        [CLOSE_PAREN, CLOSE_QUOTE].concat(),
-        [CLOSE_DOUBLE, CLOSE_QUOTE].concat(),
-    ] {
-        while let Some(index) = find_bytes(&bytes, &pattern) {
-            bytes.drain(index + 2..index + 4);
-            extended = true;
-        }
-    }
-    for pattern in [
-        [OPEN_QUOTE, OPEN_QUOTE].concat(),
-        [CLOSE_QUOTE, CLOSE_QUOTE].concat(),
-    ] {
-        while let Some(index) = find_bytes(&bytes, &pattern) {
-            bytes.drain(index..index + 4);
-        }
-    }
-    for byte in &mut bytes {
-        if *byte == b'|' {
-            *byte = b' ';
-        }
-    }
-    let mut index = 0;
-    while index + 1 < bytes.len() {
-        if bytes[index] == 0x81 && bytes[index + 1] == 0xF1 {
-            bytes[index + 1] = 0x40;
-        }
-        index += if is_sjis_lead(bytes[index]) { 2 } else { 1 };
-    }
-    InlineBytes {
-        bytes,
-        extended_brackets: extended,
-    }
-}
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
-}
-fn is_sjis_lead(byte: u8) -> bool {
-    matches!(byte, 0x81..= 0x9F | 0xE0..= 0xFC)
 }
 fn resolve_font_path(requested: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = requested {

@@ -138,6 +138,7 @@ impl crate::exec::Vm {
     pub(crate) fn exec_sys_cmp_sysvar(
         &mut self,
         opcode: u16,
+        encoding: &'static encoding_rs::Encoding,
         off: i32,
         from_ip: usize,
     ) -> Result<StepResult, VmError> {
@@ -149,8 +150,8 @@ impl crate::exec::Vm {
             None => return Err(VmError::StackUnderflow),
         };
         let cond = match opcode {
-            0x838 => values_compare(&top, &sysvar) <= 0,
-            0x839 => values_compare(&top, &sysvar) >= 0,
+            0x838 => values_compare(encoding, &top, &sysvar) <= 0,
+            0x839 => values_compare(encoding, &top, &sysvar) >= 0,
             _ => unreachable!(),
         };
         if !cond {

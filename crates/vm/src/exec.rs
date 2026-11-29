@@ -499,62 +499,21 @@ struct InlineRecordMarkers {
     open: bool,
     close: bool,
 }
-fn split_name_popup(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    const OPEN_QUOTE: [u8; 2] = [0x81, 0x75];
-    let bytes = bytes
-        .get(..bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len()))
-        .unwrap_or(bytes);
-    let index = bytes.windows(OPEN_QUOTE.len()).position(|window| window == OPEN_QUOTE)?;
+fn split_name_popup(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> Option<(Vec<u8>, Vec<u8>)> {
+    let bytes = bytes.split(|&b| b == 0).next()?;
+    let (quote, _, unrepresentable) = encoding.encode("「");
+    if unrepresentable { return None; }
+    let index = crate::text::encoded_char_indices(encoding, bytes)
+        .find(|&i| bytes[i..].starts_with(&quote))?;
     (index != 0).then(|| (bytes[..index].to_vec(), bytes[index..].to_vec()))
 }
-fn inline_record_markers(bytes: &[u8]) -> InlineRecordMarkers {
-    const OPEN_QUOTE: [u8; 2] = [0x81, 0x75];
-    const CLOSE_QUOTE: [u8; 2] = [0x81, 0x76];
-    const OPEN_PAREN: [u8; 2] = [0x81, 0x69];
-    const CLOSE_PAREN: [u8; 2] = [0x81, 0x6A];
-    const OPEN_DOUBLE: [u8; 2] = [0x81, 0x77];
-    const CLOSE_DOUBLE: [u8; 2] = [0x81, 0x78];
-    let mut transformed = bytes.to_vec();
-    let mut open = false;
-    let mut close = false;
-    for pattern in [
-        [OPEN_QUOTE.as_slice(), OPEN_PAREN.as_slice()].concat(),
-        [OPEN_QUOTE.as_slice(), OPEN_DOUBLE.as_slice()].concat(),
-    ] {
-        while let Some(index) = find_byte_sequence(&transformed, &pattern) {
-            transformed.drain(index..index + OPEN_QUOTE.len());
-            open = true;
-        }
-    }
-    for pattern in [
-        [CLOSE_PAREN.as_slice(), CLOSE_QUOTE.as_slice()].concat(),
-        [CLOSE_DOUBLE.as_slice(), CLOSE_QUOTE.as_slice()].concat(),
-    ] {
-        while let Some(index) = find_byte_sequence(&transformed, &pattern) {
-            transformed.drain(index + CLOSE_PAREN.len()..index + pattern.len());
-            close = true;
-        }
-    }
-    let doubled_close = [CLOSE_QUOTE.as_slice(), CLOSE_QUOTE.as_slice()].concat();
-    while let Some(index) = find_byte_sequence(&transformed, &doubled_close) {
-        transformed.drain(index..index + doubled_close.len());
-        open = true;
-    }
-    let doubled_open = [OPEN_QUOTE.as_slice(), OPEN_QUOTE.as_slice()].concat();
-    while let Some(index) = find_byte_sequence(&transformed, &doubled_open) {
-        transformed.drain(index..index + doubled_open.len());
-        close = true;
-    }
-    InlineRecordMarkers {
-        open: open
-            || transformed.windows(OPEN_QUOTE.len()).any(|window| window == OPEN_QUOTE),
-        close: close
-            || transformed.windows(CLOSE_QUOTE.len()).any(|window| window == CLOSE_QUOTE),
-    }
+
+fn inline_record_markers(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> InlineRecordMarkers {
+    let decoded = encoding.decode(bytes).0;
+    let line = crate::text::inline_text(&decoded);
+    InlineRecordMarkers { open: line.open, close: line.close }
 }
-fn find_byte_sequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
-}
+
 impl Vm {
     pub fn new() -> Self {
         let mut stack = Stack::new();
@@ -1215,9 +1174,9 @@ impl Vm {
                 };
                 use crate::exec::handlers::helpers::{values_compare, values_not_equal};
                 let cond = match opcode {
-                    0x831 => values_not_equal(&top, &sysvar),
-                    0x832 => values_compare(&top, &sysvar) <= 0,
-                    0x833 => values_compare(&top, &sysvar) >= 0,
+                    0x831 => values_not_equal(host.script_text_encoding(), &top, &sysvar),
+                    0x832 => values_compare(host.script_text_encoding(), &top, &sysvar) <= 0,
+                    0x833 => values_compare(host.script_text_encoding(), &top, &sysvar) >= 0,
                     _ => unreachable!(),
                 };
                 if cond {
@@ -1233,7 +1192,7 @@ impl Vm {
                 }
                 Ok(StepResult::Continue)
             }
-            op if (0x100..=0x188).contains(&op) => self.exec_stack_binop(op),
+            op if (0x100..=0x188).contains(&op) => self.exec_stack_binop(op, host.script_text_encoding()),
             op if (0x190..=0x1A9).contains(&op) => self.exec_stack_unop(op),
             op if (0x1B0..=0x200).contains(&op) || (0x210..=0x260).contains(&op) => {
                 let tag = frame.cursor.read_u16()?;
@@ -1262,7 +1221,7 @@ impl Vm {
             }
             0x838 | 0x839 => {
                 let off = frame.cursor.read_i32()?;
-                self.exec_sys_cmp_sysvar(opcode, off, start_ip)
+                self.exec_sys_cmp_sysvar(opcode, host.script_text_encoding(), off, start_ip)
             }
             0x83A => {
                 let flag = frame.cursor.read_u16()?;
@@ -1329,7 +1288,7 @@ impl Vm {
             0x840 => {
                 let stride = frame.cursor.read_u16()? as usize;
                 let source_bytes = frame.cursor.read_bytes(stride)?.to_vec();
-                let (decoded, _, _) = encoding_rs::SHIFT_JIS.decode(&source_bytes);
+                let (decoded, _, _) = host.script_text_encoding().decode(&source_bytes);
                 crate::text_trace!(
                     "[VM] TEXT_LINE ctx=0x{context_id:08X} script={} ip=0x{start_ip:X} text={decoded:?}",
                     frame.script_idx
@@ -1364,7 +1323,7 @@ impl Vm {
                     return Ok(StepResult::Continue);
                 }
                 if let Some((name, remainder)) = split_name_popup(
-                    &self.text.pending_render_line,
+                    &self.text.pending_render_line, host.script_text_encoding(),
                 ) {
                     self.text.pending_render_line = remainder;
                     self.frames.last_mut().expect("frame exists").cursor.ip = start_ip;
@@ -1385,9 +1344,9 @@ impl Vm {
                         render_offset: start_ip,
                         code_crc32: script.code_crc32,
                     };
-                    self.capture_text_accumulator(&bytes);
+                    self.capture_text_accumulator(&bytes, host.script_text_encoding());
                     let start_y = host.get_text_pos_y();
-                    let markers = inline_record_markers(&bytes);
+                    let markers = inline_record_markers(&bytes, host.script_text_encoding());
                     host.text_line(&site, &bytes);
                     let localized_parts = host.take_text_line_localized_parts();
                     let transcoded = host.take_text_line_transcoded();
@@ -1808,12 +1767,12 @@ impl Vm {
         }
         Ok(())
     }
-    fn capture_text_accumulator(&mut self, bytes: &[u8]) {
-        use crate::text::{tokenize, ControlCodeKind, TextToken};
+    fn capture_text_accumulator(&mut self, bytes: &[u8], encoding: &'static encoding_rs::Encoding) {
+        use crate::text::{ControlCodeKind, TextToken};
         if !self.text.history_capture_enabled() {
             return;
         }
-        for token in tokenize(bytes) {
+        for token in crate::text::tokenize_encoded(encoding, bytes) {
             match token {
                 TextToken::Text(bytes) => {
                     self.text.accumulator.extend_from_slice(&bytes);
@@ -2364,3 +2323,33 @@ pub enum StepResult {
     Exited,
 }
 
+
+#[cfg(test)]
+mod localized_dialogue_tests {
+    use super::split_name_popup;
+    use crate::text::{inline_text, tokenize_encoded, TextToken};
+
+    #[test]
+    fn separates_the_authored_speaker_in_both_code_pages() {
+        for encoding in [encoding_rs::GBK, encoding_rs::SHIFT_JIS] {
+            let src = encoding.encode("【名前】「台詞」").0;
+            let (name, line) = split_name_popup(&src, encoding).unwrap();
+            assert_eq!(encoding.decode(&name).0, "【名前】");
+            assert_eq!(encoding.decode(&line).0, "「台詞」");
+            assert!(split_name_popup(&line, encoding).is_none());
+        }
+    }
+
+    #[test]
+    fn inline_controls_respect_encoded_character_boundaries() {
+        // The second byte of a GBK character can be an ASCII backslash or bar.
+        for trail in [0x5c, 0x7c] {
+            let src = [0xa8, trail, b'n', b'\\', b'n'];
+            assert!(matches!(tokenize_encoded(encoding_rs::GBK, &src).as_slice(),
+                [TextToken::Text(bytes), TextToken::Control(_)] if bytes == &src[..3]));
+        }
+        let line = inline_text("「（台詞）」|‰");
+        assert_eq!(line.text, "（台詞） 　");
+        assert!(line.extended && line.open && line.close);
+    }
+}

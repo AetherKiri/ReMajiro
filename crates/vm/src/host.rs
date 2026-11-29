@@ -71,6 +71,10 @@ pub enum TableCopyMode {
 }
 
 pub trait Host {
+    fn script_text_encoding(&self) -> &'static encoding_rs::Encoding {
+        encoding_rs::SHIFT_JIS
+    }
+
     /// Returns the user's input when the native string dialog has closed.
     /// Pending dialogs retain the instruction and its original stack arguments.
     fn dialog_input(&mut self, _message: &[u8], _initial: &[u8]) -> Option<Vec<u8>> {

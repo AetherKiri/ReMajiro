@@ -1,5 +1,9 @@
 use super::*;
 impl Host for EngineHost {
+    fn script_text_encoding(&self) -> &'static encoding_rs::Encoding {
+        self.text_renderer.encoding
+    }
+
     fn open_help(&mut self) {
         self.request_native_help();
     }

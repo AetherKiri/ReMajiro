@@ -35,73 +35,34 @@ impl<'a> InnerArgs<'a> {
         bytes.split(|&byte| byte == 0).next().unwrap_or(bytes)
     }
 }
-pub(crate) fn sjis_mbsicmp(a: &[u8], b: &[u8]) -> i32 {
-    let cmp = sjis_mbsicmp_bytes(a, b);
-    if cmp != 0 && cross_encoding_equal(a, b) {
-        return 0;
+pub(crate) fn mbcs_compare(encoding: &'static encoding_rs::Encoding, a: &[u8], b: &[u8]) -> i32 {
+    let a = a.split(|&b| b == 0).next().unwrap_or_default();
+    let b = b.split(|&b| b == 0).next().unwrap_or_default();
+    let folded = |bytes: &[u8], i: usize| {
+        let width = crate::text::encoded_char_width(encoding, &bytes[i..]);
+        if width == 1 {
+            u32::from(bytes[i].to_ascii_lowercase())
+        } else {
+            bytes[i..i + width].iter().fold(0u32, |value, b| value << 8 | u32::from(*b))
+        }
+    };
+    let a_chars = crate::text::encoded_char_indices(encoding, a).map(|i| folded(a, i));
+    let b_chars = crate::text::encoded_char_indices(encoding, b).map(|i| folded(b, i));
+    let ordering = a_chars.cmp(b_chars);
+    if !ordering.is_eq() {
+        let equal = match (utf8_override_text(a), utf8_override_text(b)) {
+            (Some(text), None) => text.eq_ignore_ascii_case(&encoding.decode(b).0),
+            (None, Some(text)) => text.eq_ignore_ascii_case(&encoding.decode(a).0),
+            _ => false,
+        };
+        if equal { return 0; }
     }
-    cmp
-}
-fn cross_encoding_equal(a: &[u8], b: &[u8]) -> bool {
-    match (utf8_override_text(a), utf8_override_text(b)) {
-        (Some(text_a), None) => text_a.eq_ignore_ascii_case(&decode_sjis_lossy(b)),
-        (None, Some(text_b)) => text_b.eq_ignore_ascii_case(&decode_sjis_lossy(a)),
-        _ => false,
-    }
+    ordering as i32
 }
 pub(crate) fn utf8_override_text(bytes: &[u8]) -> Option<&str> {
     let bytes = bytes.split(|&b| b == 0).next().unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).ok()?;
     (!text.is_ascii()).then_some(text)
-}
-pub(crate) fn decode_sjis_lossy(bytes: &[u8]) -> String {
-    let bytes = bytes.split(|&b| b == 0).next().unwrap_or(bytes);
-    encoding_rs::SHIFT_JIS.decode(bytes).0.into_owned()
-}
-fn sjis_mbsicmp_bytes(a: &[u8], b: &[u8]) -> i32 {
-    let a = match a.iter().position(|&c| c == 0) {
-        Some(i) => &a[..i],
-        None => a,
-    };
-    let b = match b.iter().position(|&c| c == 0) {
-        Some(i) => &b[..i],
-        None => b,
-    };
-    let mut ai = 0;
-    let mut bi = 0;
-    loop {
-        let ca = next_sjis_folded(a, &mut ai);
-        let cb = next_sjis_folded(b, &mut bi);
-        if ca != cb {
-            return if ca < cb { -1 } else { 1 };
-        }
-        if ca == 0 {
-            return 0;
-        }
-    }
-}
-fn next_sjis_folded(bytes: &[u8], index: &mut usize) -> u16 {
-    let Some(&first) = bytes.get(*index) else {
-        return 0;
-    };
-    *index += 1;
-    if is_sjis_lead(first) {
-        let Some(&second) = bytes.get(*index) else {
-            return 0;
-        };
-        *index += 1;
-        u16::from(first) << 8 | u16::from(second)
-    } else {
-        u16::from(ascii_tolower(first))
-    }
-}
-#[inline]
-pub(crate) fn is_sjis_lead(byte: u8) -> bool {
-    matches!(byte, 0x81..= 0x9f | 0xe0..= 0xfc)
-}
-#[inline]
-pub(crate) fn ascii_tolower(c: u8) -> u8 {
-    if c.is_ascii_uppercase() { c + 32 } else { c }
 }
 pub(crate) fn c_string_concat(left: &[u8], right: &[u8]) -> Vec<u8> {
     let left_end = left.iter().position(|&byte| byte == 0).unwrap_or(left.len());
@@ -145,7 +106,7 @@ pub(crate) fn write_array_cell_inner(
         }
     }
 }
-pub(crate) fn values_compare(a: &Value, b: &Value) -> i32 {
+pub(crate) fn values_compare(encoding: &'static encoding_rs::Encoding, a: &Value, b: &Value) -> i32 {
     use crate::value::{TAG_FLOAT, TAG_INT, TAG_STRING};
     match a.type_tag {
         TAG_INT => (a.bits as i32).wrapping_sub(b.bits as i32),
@@ -157,12 +118,12 @@ pub(crate) fn values_compare(a: &Value, b: &Value) -> i32 {
         TAG_STRING => {
             let ab = a.as_str_bytes().unwrap_or(&[]);
             let bb = b.as_str_bytes().unwrap_or(&[]);
-            sjis_mbsicmp(ab, bb)
+            mbcs_compare(encoding, ab, bb)
         }
         _ => 0,
     }
 }
-pub(crate) fn values_not_equal(a: &Value, b: &Value) -> bool {
+pub(crate) fn values_not_equal(encoding: &'static encoding_rs::Encoding, a: &Value, b: &Value) -> bool {
     use crate::value::{TAG_FLOAT, TAG_INT, TAG_STRING};
     match a.type_tag {
         TAG_INT => a.bits != b.bits,
@@ -170,7 +131,7 @@ pub(crate) fn values_not_equal(a: &Value, b: &Value) -> bool {
         TAG_STRING => {
             let ab = a.as_str_bytes().unwrap_or(&[]);
             let bb = b.as_str_bytes().unwrap_or(&[]);
-            sjis_mbsicmp(ab, bb) != 0
+            mbcs_compare(encoding, ab, bb) != 0
         }
         _ => true,
     }
