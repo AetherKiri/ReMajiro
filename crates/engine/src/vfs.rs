@@ -20,6 +20,8 @@ const VOLUME_SUFFIXES: [&str; 13] = [
 ];
 #[derive(Default)]
 struct ArchiveChanges {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    compiled_objects: HashMap<String, PathBuf>,
     mounted: Vec<ArcIndex>,
     released: std::collections::HashSet<String>,
     pictures: HashMap<String, PathBuf>,
@@ -346,10 +348,28 @@ impl Vfs {
         (path.starts_with(root) && path.is_file() && document).then_some(path)
     }
     pub fn find_path(&self, name: &str) -> Option<PathBuf> {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if name.to_ascii_lowercase().ends_with(".mjo") {
+            let changes = self.changes.read().unwrap_or_else(|p| p.into_inner());
+            if let Some(path) = changes.compiled_objects.get(&name.to_lowercase()) {
+                return Some(path.clone());
+            }
+        }
         if let Some(path) = self.changes.read().unwrap_or_else(|p| p.into_inner()).pictures.get(&name.to_lowercase()) {
             return Some(path.clone());
         }
         self.find_asset_path(name)
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn source_file(&self, name: &str) -> Option<(PathBuf, PathBuf)> {
+        let root = self.base_path.as_ref()?.canonicalize().ok()?;
+        let candidate = self.find_asset_path(name)?.canonicalize().ok()?;
+        candidate.starts_with(&root).then_some((root, candidate))
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn register_compiled_object(&self, name: &str, path: PathBuf) {
+        self.changes.write().unwrap_or_else(|p| p.into_inner())
+            .compiled_objects.insert(name.to_lowercase(), path);
     }
     fn find_asset_path(&self, name: &str) -> Option<PathBuf> {
         if name.starts_with('\\') || name.starts_with('/') || name.contains(':')

@@ -295,6 +295,8 @@ struct CroppedTextPresentation {
 }
 pub(crate) mod page_source;
 pub mod script_source;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod scenario_compiler;
 mod sprite_ops;
 use page_source::{CachedPageTemplate, PageSource};
 use sprite_ops::{
@@ -308,6 +310,8 @@ struct TextFile {
     pending_tail: Option<Vec<u8>>,
 }
 pub struct EngineHost {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    scenario_compiler: scenario_compiler::Compiler,
     input_dialog: Option<(String,String)>,
     forward_message_boxes: bool,
     message_box: Option<(u32, String)>,
@@ -739,6 +743,8 @@ impl EngineHost {
             clock_offset_ms: 0,
             rct_key: formats::image::build_key_from_hash(profile.default_rct_key_hash),
             unimplemented_counts: HashMap::new(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            scenario_compiler: Default::default(),
             config_values: HashMap::new(),
             config_strings: HashMap::new(),
             config_file: format!("{}_config.dat", profile.bin_name),

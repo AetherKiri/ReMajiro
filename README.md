@@ -53,6 +53,8 @@ python python_scripts/dev_server.py --port 8000
 
 Pre-built server binaries for common platforms may be provided later. IR and patch creation tools live in the separate [ReMajiroTools](https://github.com/luoyily/ReMajiroTools) repository.
 
+For developer scenarios that request a rebuild of a loose `.mjs` or `.txt` file, set `AETHER_MAJIRO_COMPILER` to the absolute path of your installed Majiro SDK compiler or its desktop launcher. The runtime calls it with the original compiler flags, reads the resulting MJO, and replaces the previous object after validation. Retail archives already contain compiled scenarios.
+
 ## Legal Disclaimer
 
 **Non-affiliation.** This project is an independent open-source reimplementation. It is not affiliated with, endorsed by, or sponsored by the original publishers or rights holders in any way.

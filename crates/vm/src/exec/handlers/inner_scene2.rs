@@ -41,11 +41,10 @@ impl crate::exec::Vm {
         match hash {
             0x3DBD5408 => {
                 let raw = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
-                let name = encoding_rs::SHIFT_JIS.decode(cstr_bytes(raw)).0;
-                let Some(script) = host.load_script(&name) else {
-                    return Some(Err(crate::VmError::Other(format!(
-                        "cannot reload Majiro scenario {name:?}: compiled object is missing"
-                    ))));
+                let script = match host.reload_script(cstr_bytes(raw)) {
+                    Ok(Some(script)) => script,
+                    Ok(None) => return Some(Ok(InnerOutcome::YieldNoPresent)),
+                    Err(error) => return Some(Err(crate::VmError::Other(error))),
                 };
                 let offset = script.main_offset as usize;
                 let index = self.load_resolved_script(script);

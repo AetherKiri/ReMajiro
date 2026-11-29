@@ -249,6 +249,16 @@ impl Host for EngineHost {
     fn load_script(&mut self, name: &str) -> Option<LoadedScript> {
         self.load_script_impl(name)
     }
+    fn reload_script(&mut self, raw: &[u8]) -> Result<Option<LoadedScript>, String> {
+        let name = self.text_renderer.encoding.decode(raw).0;
+        let object = super::native_script_filename(&name);
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if !self.scenario_compiler.refresh(&self.vfs, &object)? {
+            return Ok(None);
+        }
+        self.load_script_impl(&object).map(Some)
+            .ok_or_else(|| format!("cannot reload Majiro scenario {name:?}: compiled object is missing"))
+    }
     fn generate_key(&mut self, key_str: &[u8]) {
         self.generate_key_impl(key_str)
     }

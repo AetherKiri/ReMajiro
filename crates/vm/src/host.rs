@@ -1328,6 +1328,11 @@ pub trait Host {
         eprintln!("[SCRIPT] load {:?} — not wired in this host", _name);
         None
     }
+    fn reload_script(&mut self, name: &[u8]) -> Result<Option<LoadedScript>, String> {
+        let name = encoding_rs::SHIFT_JIS.decode(name).0;
+        self.load_script(&name).map(Some)
+            .ok_or_else(|| format!("cannot reload Majiro scenario {name:?}: compiled object is missing"))
+    }
     fn deliver_input(&mut self, _input: Input) {}
     fn get_effect_speed(&mut self) -> i32 {
         1000
