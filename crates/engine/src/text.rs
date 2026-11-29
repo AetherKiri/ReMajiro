@@ -1,3 +1,5 @@
+mod cached_cell;
+use cached_cell::CachedCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use fontdue::{Font, FontSettings};
@@ -258,6 +260,7 @@ pub struct TextRenderer {
     registered_faces: HashMap<String, usize>,
     font_cache: Option<formats::font_cache::FontCache>,
     font_source: Option<PathBuf>,
+    cached_cells: Vec<Option<CachedCell>>,
     dialogue: DialogueState,
     fontout: HashMap<u32, FontoutState>,
     fontout_stack: HashMap<u32, Vec<FontoutState>>,
@@ -362,6 +365,7 @@ impl TextRenderer {
             registered_faces: HashMap::new(),
             font_cache: None,
             font_source,
+            cached_cells: Vec::new(),
             dialogue: DialogueState::default(),
             fontout: HashMap::new(),
             fontout_stack: HashMap::new(),
@@ -394,6 +398,9 @@ impl TextRenderer {
             let settings = FontSettings { collection_index, ..FontSettings::default() };
             if let Ok(font) = Font::from_bytes(bytes, settings) {
                 let index = self.fonts.len();
+                if let Some(cache) = &self.font_cache {
+                    self.cached_cells.push(CachedCell::measure(cache, &font, self.encoding));
+                }
                 self.fonts.push(font);
                 for name in names { self.registered_faces.entry(name).or_insert(index); }
                 loaded = true;
@@ -417,6 +424,8 @@ impl TextRenderer {
     }
     pub fn set_native_cache(&mut self, cache: Option<formats::font_cache::FontCache>) {
         self.glyph_cache.clear();
+        self.cached_cells = cache.as_ref().map(|c| self.fonts.iter()
+            .map(|font| CachedCell::measure(c, font, self.encoding)).collect()).unwrap_or_default();
         self.font_cache = cache;
     }
     fn native_code(&self, ch: char, style: &FontStyle) -> Option<u16> {
@@ -433,7 +442,7 @@ impl TextRenderer {
             [lo, hi] => u16::from_le_bytes([*lo, *hi]),
             _ => return None,
         };
-        cache.glyph(code).map(|_| code)
+        Some(code)
     }
     pub fn font_source(&self) -> Option<&Path> {
         self.font_source.as_deref()
@@ -619,11 +628,17 @@ impl TextRenderer {
         }
     }
     fn measure_advance(&self, ch: char, style: &FontStyle) -> i32 {
-        if let Some((width, _)) = self.native_code(ch, style)
-            .and_then(|code| self.font_cache.as_ref()?.glyph(code)) {
-            return width as i32;
+        let index = self.font_index(ch, style);
+        if let Some(code) = self.native_code(ch, style) {
+            if let Some((width, _)) = self.font_cache.as_ref().and_then(|cache| cache.glyph(code)) {
+                return width as i32;
+            }
+            if let Some(cell) = index.and_then(|i| self.cached_cells.get(i).copied().flatten())
+                .and_then(|cell| cell.for_ideograph(ch)) {
+                return cell.advance;
+            }
         }
-        self.font_index(ch, style).map(|i| &self.fonts[i])
+        index.map(|i| &self.fonts[i])
             .map(|font| {
                 (font.metrics(ch, style.size.max(1) as f32).advance_width
                     * style.horizontal_scale())
@@ -675,6 +690,9 @@ impl TextRenderer {
                 }
             }
             RasterGlyph { width: pitch, height: height * scale, xmin: 0, ymin: 0, mask }
+        } else if let Some(cell) = glyph.native_code.and_then(|_| self.cached_cells.get(font_index).copied().flatten())
+            .and_then(|cell| cell.for_ideograph(glyph.ch)) {
+            cell.raster(font, *glyph, self.font_anti, raster_scale)
         } else if raster_scale == 1.0 {
             raster_glyph(font, *glyph, self.font_anti)
         } else {
