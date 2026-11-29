@@ -1,6 +1,5 @@
 use super::*;
 use crate::SystemTime;
-use encoding_rs::SHIFT_JIS;
 use formats::save::{
     patch_sav_description, read_mss, read_readmarks, read_sav_meta_with_layout,
     read_sav_with_layout, write_mss, write_readmarks, write_sav_with_layout, MssFile,
@@ -366,7 +365,7 @@ impl EngineHost {
         let raw = nul_trim(raw);
         crate::text::unicode_override_text(raw)
             .map(str::to_owned)
-            .unwrap_or_else(|| decode_sjis(raw))
+            .unwrap_or_else(|| self.text_renderer.encoding.decode(raw).0.into_owned())
     }
     pub(super) fn remember_save_description_bytes(&mut self, text: &str) {
         self.last_save_meta_bytes = vm::Value::string_text(text)
@@ -455,7 +454,7 @@ impl EngineHost {
     pub fn take_exit_requested(&mut self) -> bool {
         std::mem::take(&mut self.exit_requested)
     }
-    fn save_slot_name(&self, slot: i64) -> String {
+    pub(super) fn save_slot_name(&self, slot: i64) -> String {
         if slot < 0 || slot == 10_001 {
             "majiro_last.sav".to_string()
         } else if slot >= 10_000 {
@@ -570,9 +569,6 @@ impl EngineHost {
 }
 fn nul_trim(bytes: &[u8]) -> &[u8] {
     bytes.split(|byte| *byte == 0).next().unwrap_or(bytes)
-}
-fn decode_sjis(bytes: &[u8]) -> String {
-    SHIFT_JIS.decode(bytes).0.into_owned()
 }
 fn format_last_write_time(modified: SystemTime) -> Option<String> {
     crate::platform_services::format_save_last_write_time(modified)

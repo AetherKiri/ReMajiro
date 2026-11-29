@@ -112,6 +112,25 @@ impl GameSession {
             loop_diag: LoopDiagnostics::new(),
         }
     }
+    pub fn window_command(&mut self, id:u32) -> Result<bool,String> {
+        match self.host.confirm_menu_action(id) {
+            None => return Ok(false),
+            Some(false) => return Ok(true),
+            Some(true) => {}
+        }
+        if self.host.handle_menu_form(id) { return Ok(true); }
+        self.vm.window_command(self.host.as_mut(),id).map_err(|e| e.to_string())
+    }
+    pub fn window_wide_mode(&mut self) -> Result<bool,String> {
+        let mode = i32::from(self.host.config_load(b"WideMode",0) == 0);
+        self.host.config_store(b"WideMode",mode);
+        self.vm.invoke_host_func((-302385935_i32) as u32,&[vm::value::Value::int(mode)],false)
+            .map(|_| true).map_err(|e| e.to_string())
+    }
+    pub fn refresh_window_menu(&mut self) { self.host.refresh_window_menu(); }
+    pub fn install_tile_rules(&mut self, path: std::path::PathBuf) {
+        self.vm.install_tile_rules(path);
+    }
     pub fn on_input(&mut self, input: vm::host::Input) {
         self.vm.resume_with_input(input, self.host.as_mut());
     }
@@ -121,8 +140,6 @@ impl GameSession {
     pub fn on_frame(&mut self) -> FrameOutcome {
         let budget = self.step_budget;
         let phase = self.boot_phase;
-        let start_idx = self.start_script_idx;
-        let main_off = self.start_main_offset;
         let mut next_flow = Flow::Wait;
         let mut publish_frame = true;
         let mut consume_scheduler_input_boundary = false;
@@ -171,6 +188,14 @@ impl GameSession {
                     .consume_scheduler_input_boundary(self.host.as_mut());
             }
         };
+        if matches!(schedule_signal, Ok(SchedSignal::RootExited | SchedSignal::Terminated)) {
+            if let Some((index, offset)) = self.vm.take_replacement_entry() {
+                self.start_script_idx = index;
+                self.start_main_offset = offset;
+            }
+        }
+        let start_idx = self.start_script_idx;
+        let main_off = self.start_main_offset;
         match schedule_signal {
             Ok(SchedSignal::Waiting) => {
                 self.loop_diag.signals[0] = self.loop_diag.signals[0].wrapping_add(1);

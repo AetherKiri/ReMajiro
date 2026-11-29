@@ -256,6 +256,7 @@ pub struct Renderer {
     movie_cache: Option<(u64, MovieGpuFrame)>,
     display_image: Option<std::sync::Arc<GpuImage>>,
     display_epoch: u64,
+    display_viewport: Option<crate::render_model::DisplayViewport>,
     viewport_offset: (i32, i32),
     page_cache: HashMap<u32, CachedPage>,
     retained_page_handles: HashSet<u32>,
@@ -528,6 +529,7 @@ impl Renderer {
             movie_cache: None,
             display_image: None,
             display_epoch: 0,
+            display_viewport: None,
             viewport_offset: (0, 0),
             page_cache: HashMap::new(),
             retained_page_handles: HashSet::new(),
@@ -1032,6 +1034,7 @@ impl Renderer {
             display_epoch,
             quads,
             movie,
+            display_viewport,
             viewport_offset,
             marks,
         } = frame;
@@ -1041,6 +1044,7 @@ impl Renderer {
         let page_op_count = page_ops.len();
         let released_page_count = released_pages.len();
         let quad_count = quads.len();
+        self.display_viewport = display_viewport;
         self.viewport_offset = viewport_offset;
         self.retained_page_handles = retained_pages.into_iter().collect();
         self.retained_page_handles.extend(quads.iter().map(|quad| quad.page));
@@ -3118,7 +3122,12 @@ impl Renderer {
         if let Some(span) = &composition_gpu_span {
             span.write_end(&mut encoder);
         }
-        let present_vertices = fullscreen_vertices(self.internal_w, self.internal_h);
+        let mut present_vertices = fullscreen_vertices(self.internal_w, self.internal_h);
+        if let Some((origin, size)) = self.display_viewport.and_then(|v| v.destination([self.internal_w, self.internal_h])) {
+            for vertex in &mut present_vertices {
+                vertex.pos = [origin[0] + vertex.uv[0] * size[0], origin[1] + vertex.uv[1] * size[1]];
+            }
+        }
         let (present_vertex_buffer, present_bind_group) = self
             .make_draw_resources(
                 &present_vertices,

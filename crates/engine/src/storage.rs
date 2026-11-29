@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 pub trait SaveStore: Send + Sync {
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    fn read_prefix(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        self.read(name).map(|bytes| bytes.map(|mut data| { data.truncate(limit); data }))
+    }
     fn write(&self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&self, name: &str);
     fn copy(&self, src: &str, dst: &str) -> Result<(), String>;
@@ -29,6 +32,18 @@ pub(crate) fn write_atomic(path: &std::path::Path, data: &[u8]) -> Result<(), St
     draft.persist(path).map(|_| ()).map_err(|e| e.error.to_string())
 }
 impl SaveStore for FsStore {
+    fn read_prefix(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        use std::io::Read;
+        match std::fs::File::open(self.path(name)) {
+            Ok(file) => {
+                let mut bytes = Vec::new();
+                file.take(limit as u64).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                Ok(Some(bytes))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         match std::fs::read(self.path(name)) {
             Ok(bytes) => Ok(Some(bytes)),

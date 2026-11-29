@@ -106,3 +106,7 @@ pub fn string_resource(bytes: &[u8], id: u16) -> Option<String> {
     }
     None
 }
+
+pub fn menu_resource(bytes: &[u8], name: &str) -> Option<Vec<crate::menu::MenuItem>> {
+    crate::menu::parse(resource(bytes, 4, Key::Name(name))?)
+}

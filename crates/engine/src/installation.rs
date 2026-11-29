@@ -7,6 +7,8 @@ use std::{
 };
 
 mod edition_font;
+mod license;
+pub use license::LicenseService;
 
 pub(crate) fn text_codec(name: &str) -> Option<&'static encoding_rs::Encoding> {
     match name.to_ascii_uppercase().as_str() {
@@ -17,11 +19,13 @@ pub(crate) fn text_codec(name: &str) -> Option<&'static encoding_rs::Encoding> {
 }
 
 pub struct Installation {
-    executable_path: Option<PathBuf>,
+    pub executable_path: Option<PathBuf>,
     pub executable_name: String,
+    pub license_service: LicenseService,
     pub embedded_entries: usize,
     pub vfs: Vfs,
     pub profile: GameProfile,
+    pub menu: Vec<formats::menu::MenuItem>,
     pub dialogs: HashMap<String, formats::dialog::Dialog>,
     pub environment: HashMap<String, Vec<u8>>,
 }
@@ -84,9 +88,11 @@ impl Installation {
         }
         let mut layout = SavLayout::OWARUSEKAI;
         let mut executable_name = String::new();
+        let mut license_service = LicenseService::default();
         let mut executable_path = None;
         let mut embedded_entries = 0;
         let mut dialogs = HashMap::new();
+        let mut menus = HashMap::new();
         let mut config = "majiro.env".to_owned();
         for path in candidates {
             if !fs::metadata(&path).is_ok_and(|f| f.is_file() && f.len() <= 64 * 1024 * 1024) {
@@ -110,9 +116,14 @@ impl Installation {
                 embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
                 executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 executable_path = Some(path);
-                for name in ["SELFONT", "CONFIG_ALL", "SUB_SPEEDCONFIG", "SUB_VOLUMECONFIG",
+                license_service = LicenseService::from_image(&bytes);
+                for name in ["MAJIRO_MAIN", "MAJIRO_MAIN_NEKO", "MAJIRO_MAIN_AKA_EXT", "MAJIRO_MAIN_AKA",
+                             "MAJIRO_MAIN_STL", "MAJIRO_MAIN_10MILE", "MAJIRO_MAIN_NOCONFIG", "MAJIRO_MAIN_EXTRAMENU"] {
+                    if let Some(menu) = formats::pe::menu_resource(&bytes, name) { menus.insert(name,menu); }
+                }
+                for name in ["ABOUTDIALOG", "USERSUPPORT", "SCREENOPTION", "SELFONT", "CONFIG_ALL", "SUB_SPEEDCONFIG", "SUB_VOLUMECONFIG",
                              "SUB_SCREENOPTION", "SUB_SCREENOPTION_HALFHD", "SUB_SELFONT",
-                             "VOLUMECONFIG", "SPEEDCONFIG"] {
+                             "VOLUMECONFIG", "SPEEDCONFIG", "VOICE_SETUP", "LOADSAVE", "EXTRASETUP"] {
                     if let Some(dialog) = formats::pe::dialog_resource(&bytes, name) {
                         dialogs.insert(name.to_owned(), dialog);
                     }
@@ -138,6 +149,12 @@ impl Installation {
                 environment.insert(key.to_owned(), value.to_vec());
             }
         }
+        let menu_name = [("NEKOMENU","MAJIRO_MAIN_NEKO"), ("AKAEXTMENU","MAJIRO_MAIN_AKA_EXT"),
+            ("AKAMENU","MAJIRO_MAIN_AKA"), ("STLMENU","MAJIRO_MAIN_STL"), ("10MILEMENU","MAJIRO_MAIN_10MILE"),
+            ("NOCONFIG","MAJIRO_MAIN_NOCONFIG"), ("USEEXTRASETUP","MAJIRO_MAIN_EXTRAMENU")]
+            .into_iter().find(|(key,menu)| environment.get(*key).is_some_and(|n|n != b"0") && menus.contains_key(menu))
+            .map_or("MAJIRO_MAIN",|(_,menu)|menu);
+        let menu = menus.remove(menu_name).unwrap_or_default();
         let dimension = |key: &str| -> Result<u32, String> {
             environment
                 .get(key)
@@ -164,8 +181,10 @@ impl Installation {
             vfs,
             executable_name,
             executable_path,
+            license_service,
             embedded_entries,
             dialogs,
+            menu,
             profile,
             environment,
         })

@@ -580,7 +580,7 @@ fn is_sjis_lead(b: u8) -> bool {
 fn clamp_byte(x: i32) -> i32 {
     x.clamp(0, 255)
 }
-fn msvc_rand(state: &mut u32) -> i32 {
+pub(crate) fn msvc_rand(state: &mut u32) -> i32 {
     *state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
     ((*state >> 16) & 0x7fff) as i32
 }

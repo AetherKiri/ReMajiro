@@ -9,3 +9,5 @@ pub mod script;
 pub mod font_cache;
 
 pub mod dialog;
+
+pub mod menu;

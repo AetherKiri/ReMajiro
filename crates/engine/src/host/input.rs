@@ -18,16 +18,22 @@ impl EngineHost {
         self.input_contexts.clear();
         self.mouse_capture = Default::default();
         self.viewport_offset = (0, 0);
+        self.display_viewport = None;
+    }
+    fn viewport_pointer(&self, point: [i32; 2], to_client: bool) -> [i32; 2] {
+        self.display_viewport.map_or(point, |v| v.map_pointer([self.internal_w, self.internal_h], point, to_client))
+    }
+    fn script_pointer(&self) -> (i32, i32) {
+        self.logical_pointer_override.unwrap_or_else(|| {
+            let [x,y] = self.viewport_pointer([self.mouse_pos.0, self.mouse_pos.1], false);
+            (x.saturating_add(self.viewport_offset.0), y.saturating_add(self.viewport_offset.1))
+        })
     }
     pub(super) fn mouse_x_impl(&mut self) -> i32 {
-        self.logical_pointer_override
-            .map(|position| position.0)
-            .unwrap_or_else(|| self.mouse_pos.0.saturating_add(self.viewport_offset.0))
+        self.script_pointer().0
     }
     pub(super) fn mouse_y_impl(&mut self) -> i32 {
-        self.logical_pointer_override
-            .map(|position| position.1)
-            .unwrap_or_else(|| self.mouse_pos.1.saturating_add(self.viewport_offset.1))
+        self.script_pointer().1
     }
     pub fn pointer_client_position(&self) -> (i32, i32) {
         self.mouse_pos
@@ -49,10 +55,11 @@ impl EngineHost {
             self.saved_mouse_pos_before_warp.take().unwrap_or(self.mouse_pos)
         } else {
             self.saved_mouse_pos_before_warp.get_or_insert(self.mouse_pos);
-            (
+            let [x,y] = self.viewport_pointer([
                 x.saturating_sub(self.viewport_offset.0),
                 y.saturating_sub(self.viewport_offset.1),
-            )
+            ], true);
+            (x,y)
         };
         self.logical_pointer_override = None;
         self.mouse_pos = target;

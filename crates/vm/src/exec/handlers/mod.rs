@@ -13,7 +13,7 @@ mod inner_render;
 mod inner_save;
 mod inner_scene;
 mod inner_scene2;
-mod inner_strmath;
+pub(crate) mod inner_strmath;
 mod inner_text;
 mod stack;
 mod store;

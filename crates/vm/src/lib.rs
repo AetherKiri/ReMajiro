@@ -1,5 +1,6 @@
 pub use web_time::SystemTime;
 pub mod diag;
+mod mahjong;
 pub use diag::{diag_log_enabled, frame_probe_enabled};
 macro_rules! eprintln {
     () => {

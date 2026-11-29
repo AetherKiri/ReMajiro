@@ -195,6 +195,40 @@ pub struct FrameMark {
     pub name: String,
     pub detail: String,
 }
+/// Majiro draws the complete composition into a destination rectangle. The
+/// offsets determine the surrounding client dimensions, including when a
+/// negative offset crops a zoomed image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DisplayViewport {
+    pub size: [i32; 2],
+    pub margin: [i32; 2],
+}
+
+impl DisplayViewport {
+    pub(crate) fn map_pointer(self, canvas: [u32; 2], point: [i32; 2], to_client: bool) -> [i32; 2] {
+        let Some((origin, size)) = self.destination(canvas) else { return point; };
+        std::array::from_fn(|axis| {
+            let scale = f64::from(size[axis]) / f64::from(canvas[axis]);
+            let origin = f64::from(origin[axis]);
+            let p = f64::from(point[axis]);
+            if to_client { (origin + p * scale).round() as i32 }
+            else { ((p - origin) / scale).floor() as i32 }
+        })
+    }
+    pub(crate) fn destination(self, canvas: [u32; 2]) -> Option<([f32; 2], [f32; 2])> {
+        let mut origin = [0.0; 2];
+        let mut size = [0.0; 2];
+        for axis in 0..2 {
+            let extent = i64::from(self.size[axis]) + 2 * i64::from(self.margin[axis]);
+            if extent <= 0 || self.size[axis] <= 0 || canvas[axis] == 0 { return None; }
+            let scale = canvas[axis] as f32 / extent as f32;
+            origin[axis] = self.margin[axis] as f32 * scale;
+            size[axis] = self.size[axis] as f32 * scale;
+        }
+        Some((origin, size))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RenderFrame {
     pub pages: Vec<RenderPage>,
@@ -206,7 +240,25 @@ pub struct RenderFrame {
     pub display_epoch: u64,
     pub quads: Vec<RenderQuad>,
     pub movie: Option<RenderMovieFrame>,
+    pub display_viewport: Option<DisplayViewport>,
     pub viewport_offset: (i32, i32),
     pub marks: Vec<FrameMark>,
+}
+#[cfg(test)]
+mod viewport_tests {
+    use super::DisplayViewport;
+    #[test]
+    fn displayed_edges_and_pointer_warps_agree_for_inset_and_zoom() {
+        let canvas = [800,600];
+        let inset = DisplayViewport {size:[640,480],margin:[80,60]};
+        assert_eq!(inset.destination(canvas),Some(([80.,60.],[640.,480.])));
+        assert_eq!(inset.map_pointer(canvas,[79,59],false),[-2,-2]);
+        assert_eq!(inset.map_pointer(canvas,[80,60],false),[0,0]);
+        assert_eq!(inset.map_pointer(canvas,[800,600],true),[720,540]);
+        let zoom = DisplayViewport {size:[800,600],margin:[-200,-150]};
+        assert_eq!(zoom.map_pointer(canvas,[0,0],false),[200,150]);
+        assert_eq!(zoom.map_pointer(canvas,[400,300],true),[400,300]);
+        assert_eq!(zoom.destination([0,0]),None);
+    }
 }
 

@@ -16,6 +16,8 @@ windows = { version = "0.62.2", features = [
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
+    "Win32_Security_Cryptography",
+    "Win32_System_Registry",
     "Win32_System_Time",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
@@ -32,3 +34,6 @@ objc2-app-kit = { version = "0.2.2", features = ["NSPasteboard", "NSEvent"] }
 objc2-foundation = { version = "0.2.2", features = ["NSString"] }
 core-foundation-sys = "0.8"
 core-foundation = "0.9"
+
+[build-dependencies]
+cc = "1"

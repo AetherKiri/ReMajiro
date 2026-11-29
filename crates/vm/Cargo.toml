@@ -8,3 +8,5 @@ description = "Majiro Engine script virtual machine: opcodes, instruction set, d
 formats = { path = "../formats" }
 encoding_rs = "0.8"
 web-time = { workspace = true }
+iced-x86 = { version = "1.21.0", default-features = false, features = ["std", "decoder", "instr_info", "no_vex", "no_evex", "no_xop", "no_d3now"] }
+crc32fast = "1.4"

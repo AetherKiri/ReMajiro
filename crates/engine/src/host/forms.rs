@@ -3,9 +3,15 @@ use formats::dialog::{Control, Dialog, Field};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 mod settings;
+mod slots;
+mod menu;
+mod voice;
 
 #[derive(Default)]
 pub(super) struct Forms {
+    menu: Vec<formats::menu::MenuItem>,
+    menu_dialog: Option<menu::MenuDialog>,
+    pub(super) menu_notice: bool,
     templates: HashMap<String, Dialog>,
     request: Option<String>,
     response: Option<Value>,
@@ -14,6 +20,10 @@ pub(super) struct Forms {
     faces: Vec<String>,
     environment: HashMap<String, Vec<u8>>,
     settings: Option<settings::Settings>,
+    voice_names: Vec<String>,
+    voice_headings: Vec<String>,
+    voice_dialog: bool,
+    slot_dialog: Option<bool>,
     always_on_top: bool,
     pending_topmost: Option<bool>,
 }
@@ -45,7 +55,20 @@ impl EngineHost {
     }
     pub fn answer_native_form(&mut self, response: &str) {
         if self.forms.waiting {
-            self.forms.response = Some(serde_json::from_str(response).unwrap_or(Value::Null));
+            let reply: Value = serde_json::from_str(response).unwrap_or(Value::Null);
+            if self.forms.slot_dialog.is_some() && reply.get("preview").is_some() {
+                if let Some(slot) = reply["preview"].as_i64() {
+                    self.request_slot_preview(slot);
+                }
+                return;
+            }
+            if let Some(kind) = self.forms.menu_dialog.take() {
+                self.finish_menu_dialog(kind,reply);
+            } else if self.forms.voice_dialog {
+                self.finish_voice_dialog(&reply);
+            } else {
+                self.forms.response = Some(reply);
+            }
             self.forms.waiting = false;
         }
     }

@@ -200,6 +200,10 @@ pub unsafe extern "C" fn mj_answer_export(
     )
 }
 #[no_mangle]
+pub unsafe extern "C" fn mj_window_command(game: &mut EmbeddedGame, id: u32, err: *mut c_char, cap: usize) -> bool {
+    guarded(|| game.window_command(id), err, cap)
+}
+#[no_mangle]
 pub unsafe extern "C" fn mj_answer_form(
     game: &mut EmbeddedGame, response: *const c_char, err: *mut c_char, cap: usize,
 ) -> bool {
@@ -294,4 +298,10 @@ pub unsafe extern "C" fn mj_debug(game: &EmbeddedGame, dst: *mut c_char, capacit
         json.len()
     }))
     .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn mj_install_cells(open: engine::platform_services::OpenCellFace,
+    render: engine::platform_services::RenderCell, close: engine::platform_services::CloseCellFace) {
+    engine::platform_services::install_cells(engine::platform_services::CellServices {open,render,close});
 }

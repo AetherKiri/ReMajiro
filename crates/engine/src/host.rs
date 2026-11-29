@@ -391,6 +391,8 @@ pub struct EngineHost {
     mouse_pos: (i32, i32),
     mouse_capture: mouse_capture::MouseCapture,
     logical_pointer_override: Option<(i32, i32)>,
+    display_viewport: Option<crate::render_model::DisplayViewport>,
+    pub license_service: crate::installation::LicenseService,
     viewport_offset: (i32, i32),
     cursor_inside: bool,
     pending_cursor_warp: Option<(i32, i32)>,
@@ -473,13 +475,16 @@ impl EngineHost {
             for prefix in ["fc", "fca"] {
                 let filename = format!("{prefix}_{name}_{w:03}x{h:03}.fcd");
                 let bytes = self.vfs.find(&filename).or_else(|| self.storage.read(&filename).ok().flatten());
-                if let Some(cache) = bytes.and_then(formats::font_cache::FontCache::parse).filter(|c| c.matches(face, w, h)) {
+                if let Some(mut cache) = bytes.and_then(formats::font_cache::FontCache::parse).filter(|c| c.matches(face, w, h)) {
+                    cache.antialiased = prefix == "fca";
                     return Some(cache);
                 }
             }
             self.cache_files.iter().filter_map(|file| {
                 let bytes = std::fs::read(file).ok()?;
-                formats::font_cache::FontCache::parse(bytes)
+                let mut cache = formats::font_cache::FontCache::parse(bytes)?;
+                cache.antialiased = file.file_name()?.to_string_lossy().to_ascii_lowercase().starts_with("fca_");
+                Some(cache)
             }).find(|c| c.matches(face, w, h))
         }).flatten();
         self.text_renderer.set_native_cache(cache);
@@ -518,7 +523,9 @@ impl EngineHost {
     }
     pub fn answer_message_box(&mut self, accepted: bool) {
         if self.waiting_message {
-            self.message_result = Some(accepted);
+            if !std::mem::take(&mut self.forms.menu_notice) {
+                self.message_result = Some(accepted);
+            }
             self.waiting_message = false;
         }
     }
@@ -692,6 +699,8 @@ impl EngineHost {
             mouse_pos: (0, 0),
             mouse_capture: Default::default(),
             logical_pointer_override: None,
+            display_viewport: None,
+            license_service: Default::default(),
             viewport_offset: (0, 0),
             cursor_inside: false,
             pending_cursor_warp: None,
@@ -1809,6 +1818,7 @@ impl EngineHost {
             display_epoch: self.display_epoch,
             quads,
             movie: self.movie.current_frame(),
+            display_viewport: self.display_viewport,
             viewport_offset: self.viewport_offset,
             marks: std::mem::take(&mut self.frame_marks),
         })

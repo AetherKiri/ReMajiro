@@ -6,6 +6,7 @@ pub struct PresentedScene {
     initialized: bool,
     display: Option<u32>,
     epoch: u64,
+    viewport: Option<crate::render_model::DisplayViewport>,
     offset: (i32, i32),
     movie_revision: Option<u64>,
     quads: Vec<RenderQuad>,
@@ -65,6 +66,7 @@ impl PresentedScene {
             && frame.marks.is_empty()
             && self.display == frame.display_page
             && self.epoch == frame.display_epoch
+            && self.viewport == frame.display_viewport
             && self.offset == frame.viewport_offset
             && self.movie_revision == movie_revision
             && self.quads == frame.quads
@@ -75,6 +77,7 @@ impl PresentedScene {
         self.initialized = true;
         self.display = frame.display_page;
         self.epoch = frame.display_epoch;
+        self.viewport = frame.display_viewport;
         self.offset = frame.viewport_offset;
         self.movie_revision = movie_revision;
         self.quads.clone_from(&frame.quads);

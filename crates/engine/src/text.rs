@@ -1,4 +1,5 @@
 mod cached_cell;
+mod native_cell;
 use cached_cell::CachedCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -260,6 +261,7 @@ pub struct TextRenderer {
     registered_faces: HashMap<String, usize>,
     font_cache: Option<formats::font_cache::FontCache>,
     font_source: Option<PathBuf>,
+    native_face: std::cell::OnceCell<Option<std::cell::RefCell<native_cell::NativeFace>>>,
     cached_cells: Vec<Option<CachedCell>>,
     dialogue: DialogueState,
     fontout: HashMap<u32, FontoutState>,
@@ -365,6 +367,7 @@ impl TextRenderer {
             registered_faces: HashMap::new(),
             font_cache: None,
             font_source,
+            native_face: Default::default(),
             cached_cells: Vec::new(),
             dialogue: DialogueState::default(),
             fontout: HashMap::new(),
@@ -426,7 +429,14 @@ impl TextRenderer {
         self.glyph_cache.clear();
         self.cached_cells = cache.as_ref().map(|c| self.fonts.iter()
             .map(|font| CachedCell::measure(c, font, self.encoding)).collect()).unwrap_or_default();
+        self.native_face.take();
         self.font_cache = cache;
+    }
+    fn generate_missing_cell(&self, ch: char) -> Option<(usize,std::sync::Arc<[u8]>)> {
+        let cache = self.font_cache.as_ref()?;
+        let face = self.native_face.get_or_init(|| native_cell::NativeFace::open(cache,self.encoding,
+            self.font_source.as_deref()).map(std::cell::RefCell::new)).as_ref()?;
+        face.borrow_mut().cell(ch,cache.height as usize / 4)
     }
     fn native_code(&self, ch: char, style: &FontStyle) -> Option<u16> {
         if self.font_quality == 0 { return None; }
@@ -637,6 +647,7 @@ impl TextRenderer {
             if let Some((width, _)) = self.font_cache.as_ref().and_then(|cache| cache.glyph(code)) {
                 return width as i32;
             }
+            if let Some((width,_)) = self.generate_missing_cell(ch) { return width as i32; }
             if let Some(cell) = index.and_then(|i| self.cached_cells.get(i).copied().flatten())
                 .and_then(|cell| cell.for_ideograph(ch)) {
                 return cell.advance;
@@ -683,6 +694,10 @@ impl TextRenderer {
         }
         let font = &self.fonts[font_index];
         let cached = glyph.native_code.and_then(|code| self.font_cache.as_ref()?.glyph(code));
+        let generated = if cached.is_none() && glyph.native_code.is_some() {
+            self.generate_missing_cell(glyph.ch)
+        } else { None };
+        let cached = cached.or_else(||generated.as_ref().map(|(w,b)|(*w,b.as_ref())));
         let mut raster = if let Some((width, ink)) = cached {
             let scale = (raster_scale.round() as usize).clamp(1, 8);
             let height = ink.len() / width;

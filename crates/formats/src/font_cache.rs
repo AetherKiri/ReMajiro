@@ -7,6 +7,7 @@ pub struct FontCache {
     bytes: Vec<u8>,
     data_len: usize,
     name_len: usize,
+    pub antialiased: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -24,7 +25,7 @@ impl FontCache {
         let height = word(&bytes, 264)?;
         let data_len = word(&bytes, HEADER - 8)? as usize;
         if name_len == 0
-            || width == 0
+            || !(1..=4096).contains(&width)
             || !(4..=4096).contains(&height)
             || height % 4 != 0
             || data_len > bytes.len().checked_sub(HEADER)?
@@ -33,12 +34,15 @@ impl FontCache {
         }
         Some(Self {
             bytes,
+            antialiased: false,
             name_len,
             width,
             height,
             data_len,
         })
     }
+
+    pub fn face(&self) -> &[u8] { &self.bytes[..self.name_len] }
 
     pub fn matches(&self, face: &[u8], width: u32, height: u32) -> bool {
         self.bytes[..self.name_len].eq_ignore_ascii_case(face)

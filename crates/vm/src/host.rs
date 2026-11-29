@@ -24,6 +24,7 @@ pub enum SettingsDialog {
     All,
     Speed,
     Volume,
+    Screen,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextRenderInfo {
@@ -569,6 +570,7 @@ pub trait Host {
     fn mouse_y(&mut self) -> i32 {
         0
     }
+    fn display_viewport(&mut self, _size: [i32; 2], _margin: [i32; 2], _clear: bool) {}
     fn set_viewport_offset(&mut self, x: i32, y: i32) {
         eprintln!("[INPUT] set_viewport_offset ({},{})", x, y);
     }
@@ -628,6 +630,8 @@ pub trait Host {
     fn change_cursor(&mut self, _name: &[u8]) {}
     fn voice_file_exists(&mut self, name: &[u8]) -> bool { self.voice_check_file(name) != 0 }
     fn write_picture_cache(&mut self, _page: u32, _name: &[u8]) {}
+    fn desktop_picture(&mut self, _name: &[u8], _mode: i32) -> i32 { 4 }
+    fn paste_to_editor(&mut self) {}
     fn clipboard_read(&mut self) -> Vec<u8> { vec![0] }
     fn clipboard_write(&mut self, _text: &[u8]) {}
     fn clipboard_changes(&mut self) -> i32 { 0 }
@@ -669,6 +673,8 @@ pub trait Host {
     fn select_font_face(&mut self, current: &[u8], _mode: i32) -> Option<Vec<u8>> {
         Some(current.to_vec())
     }
+    fn license_status(&mut self, _name: &[u8]) -> i32 { 1 }
+    fn menu_notice(&mut self, _message:&str) {}
     fn message_box(&mut self, _style: u32, message: &[u8]) -> Option<bool> {
         eprintln!("[SYS] message_box {:?}", String::from_utf8_lossy(message));
         Some(false)
@@ -689,6 +695,8 @@ pub trait Host {
         default.to_vec()
     }
     fn settings_dialog(&mut self, _dialog: SettingsDialog) -> bool { true }
+    fn choose_save_slot(&mut self, _loading: bool, _last_slot: i32) -> Option<i32> { Some(-1) }
+    fn register_voice_labels(&mut self, _headings: bool, _labels: &[&[u8]]) {}
     fn config_store_string(&mut self, _name: &[u8], _value: &[u8]) {}
     fn config_store(&mut self, _name: &[u8], _value: i32) {}
     fn set_sound_master_volume(&mut self, _value: i32) {}

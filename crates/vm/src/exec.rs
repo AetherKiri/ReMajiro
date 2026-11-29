@@ -233,6 +233,7 @@ impl TextVmState {
     }
 }
 pub struct Vm {
+    pub(crate) mahjong: crate::mahjong::Rules,
     pub(crate) scripts: Vec<LoadedCode>,
     pub(crate) frames: Vec<CallFrame>,
     pub stack: Stack,
@@ -257,6 +258,7 @@ pub struct Vm {
     pub(crate) next_function_id: u32,
     pub(crate) scene_transition_requested: bool,
     pub(crate) scene_cycle_preserve_audio: bool,
+    pub(crate) replacement_entry: Option<(usize, usize)>,
     pub(crate) scheduler_no_present: bool,
     pub(crate) pending_save_snapshot: Option<formats::save::SavFile>,
     pub(crate) pending_load: Option<formats::save::SavFile>,
@@ -270,6 +272,7 @@ pub struct Vm {
     pub(crate) ultra_fast_enabled: bool,
     pub(crate) native_mode_counter: u32,
     pub(crate) native_skip_mode: bool,
+    force_read_scripts: Vec<u8>,
     pub(crate) readmarks: std::collections::HashMap<
         Vec<u8>,
         formats::save::ReadmarkRecord,
@@ -585,6 +588,7 @@ impl Vm {
             next_function_id: 1,
             scene_transition_requested: false,
             scene_cycle_preserve_audio: false,
+            replacement_entry: None,
             scheduler_no_present: false,
             pending_save_snapshot: None,
             pending_load: None,
@@ -597,7 +601,9 @@ impl Vm {
             native_mode_special: false,
             ultra_fast_enabled: false,
             native_mode_counter: 0,
+            mahjong: Default::default(),
             native_skip_mode: false,
+            force_read_scripts: Vec::new(),
             readmarks: std::collections::HashMap::new(),
             native_mode_restore_auto: false,
             schedule_wall_slice: None,
@@ -607,7 +613,11 @@ impl Vm {
     pub fn take_scene_cycle_preserve_audio(&mut self) -> bool {
         std::mem::replace(&mut self.scene_cycle_preserve_audio, false)
     }
+    pub fn take_replacement_entry(&mut self) -> Option<(usize, usize)> {
+        self.replacement_entry.take()
+    }
     pub fn reset_for_outer_scene_cycle(&mut self) -> usize {
+        self.mahjong.cancel_turn();
         let retired_callbacks = self.cleanup_unpinned_host_funcs();
         self.frames.clear();
         self.stack = Stack::new();
@@ -639,6 +649,7 @@ impl Vm {
         self.native_mode_special = false;
         self.native_mode_counter = 0;
         self.native_skip_mode = false;
+        self.force_read_scripts.clear();
         self.native_mode_restore_auto = false;
         retired_callbacks
     }
@@ -733,6 +744,9 @@ impl Vm {
     }
     pub fn script_code(&self, idx: usize) -> &[u8] {
         &self.scripts[idx].code
+    }
+    pub fn install_tile_rules(&mut self, executable: std::path::PathBuf) {
+        self.mahjong.install(executable);
     }
     pub fn script_entries(&self, idx: usize) -> &[ScriptEntry] {
         &self.scripts[idx].entries
@@ -1255,6 +1269,14 @@ impl Vm {
                 frame.script_marker = u32::from(flag);
                 let script_idx = frame.script_idx;
                 self.mark_current_read(script_idx, flag);
+                if !self.force_read_scripts.is_empty() {
+                    if let Some(name) = self.scripts[script_idx].name.as_deref() {
+                        let name = canonical_readmark_name(name);
+                        if !name.is_empty() && self.force_read_scripts.windows(name.len()).any(|s| s == name) {
+                            self.native_skip_mode = true;
+                        }
+                    }
+                }
                 host.sys_skip_logic(flag);
                 Ok(StepResult::Continue)
             }

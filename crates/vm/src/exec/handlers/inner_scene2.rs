@@ -3,7 +3,8 @@ use crate::host::Host;
 use crate::value::{Scope, Value};
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
-    0x2159EBE0, 0xF63ED9AE, 0xDCC0D033,
+    0x2159EBE0, 0xF63ED9AE, 0xDCC0D033, 0x6E7F7FB7, 0x7547C477, 0xFA34E434,
+    0x9AF10167, 0x15D07DF8, 0xB3FFDFFA, 0x3DBD5408, 0x87A631A6, 0xF430015B,
     0x02026AC6, 0x067B44A4, 0x0692314A, 0x140C298E, 0x3D4B9052,
     0xE5DCEF92, 0xC692BE76, 0xBFA74901, 0x1F9F3D5A, 0xB1681699, 0xF9D94E91,
     0x86F0F608, 0xF6416E87,
@@ -38,6 +39,51 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x3DBD5408 => {
+                let raw = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
+                let name = encoding_rs::SHIFT_JIS.decode(cstr_bytes(raw)).0;
+                let Some(script) = host.load_script(&name) else {
+                    return Some(Err(crate::VmError::Other(format!(
+                        "cannot reload Majiro scenario {name:?}: compiled object is missing"
+                    ))));
+                };
+                let offset = script.main_offset as usize;
+                let index = self.load_resolved_script(script);
+                self.replacement_entry = Some((index, offset));
+                self.request_scene_transition();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x87A631A6 => {
+                let name = args.last().and_then(Value::as_str_bytes).unwrap_or_default();
+                self.stack.push(Value::int(host.license_status(cstr_bytes(name))));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xF430015B => {
+                // The original blocks script execution until its external verifier
+                // succeeds. Missing verification must never advance the script.
+                if host.message_box(0x10, b"This edition requires the original Windows checker.exe to verify the installation.").is_none() {
+                    return Some(Ok(InnerOutcome::Waiting));
+                }
+                Some(Err(crate::VmError::HostQuit))
+            }
+            0x9AF10167 => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                let Some(slot) = host.choose_save_slot(args.int_or(0, 0) != 0, args.int_or(1, -1)) else {
+                    return Some(Ok(InnerOutcome::Waiting));
+                };
+                self.stack.push(Value::int(slot));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x15D07DF8 | 0xB3FFDFFA => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                let headings = hash == 0x15D07DF8;
+                let labels = (0..args.len().min(if headings { 15 } else { 30 }))
+                    .map(|index| args.cstr(index)).collect::<Vec<_>>();
+                host.register_voice_labels(headings, &labels);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0x2159EBE0 | 0xF63ED9AE => {
                 let values = super::helpers::InnerArgs::new(args, count);
                 let (width, height) = host.fullscreen_size(values.int_or(0, 0), values.int_or(1, 0));
@@ -107,13 +153,13 @@ impl crate::exec::Vm {
                 Some(Ok(InnerOutcome::Normal))
             }
             0x4D2D4277 | 0x0D141855 | 0x693D9729 | 0xE218BA5F
-            | 0x67444F84 | 0x1576CCEC | 0x5F7FFD3B
+            | 0x67444F84 | 0x1576CCEC | 0x5F7FFD3B | 0x6E7F7FB7
             | 0xD0F4B51A | 0xEDFD552C | 0x8DC0D2CD | 0x253982F4
             | 0xDF644F85 | 0xB5551FDF | 0x65D3B77C | 0x4020C370 => {
                 // The native low nibble selects buttons, the next nibble selects the icon.
                 let style = match hash {
                     0x4D2D4277 => 0, 0x0D141855 => 1, 0x693D9729 => 4, 0xE218BA5F => 5,
-                    0x67444F84 => 0x20, 0x1576CCEC => 0x21, 0x5F7FFD3B => 0x24,
+                    0x67444F84 => 0x20, 0x1576CCEC => 0x21, 0x5F7FFD3B => 0x24, 0x6E7F7FB7 => 0x25,
                     0xD0F4B51A => 0x30, 0xEDFD552C => 0x31, 0x8DC0D2CD => 0x34,
                     0x253982F4 => 0x35, 0xDF644F85 => 0x10, 0xB5551FDF => 0x11,
                     0x65D3B77C => 0x14, _ => 0x15,
@@ -457,6 +503,19 @@ impl crate::exec::Vm {
                     .and_then(Value::as_int)
                     .unwrap_or(0);
                 host.config_store(name, value);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x7547C477 => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                self.force_read_scripts = args.cstr(0).to_vec();
+                crate::exec::uppercase_sjis_ascii(&mut self.force_read_scripts);
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xFA34E434 => {
+                let args = super::helpers::InnerArgs::new(args, count);
+                host.config_store_string(b"WatchList", args.cstr(0));
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -1074,3 +1133,56 @@ fn set_native_mode<H: Host>(vm: &mut crate::exec::Vm, host: &mut H, mode: i32) {
     host.set_native_mode_flags(vm.native_mode_bits, vm.native_mode_special);
 }
 
+
+impl crate::exec::Vm {
+    /// Dispatch menu commands through the same registered script callbacks and
+    /// save snapshots used by the original window procedure.
+    pub fn window_command<H: Host>(&mut self, host: &mut H, id: u32) -> Result<bool,crate::VmError> {
+        let callback = match id {
+            40009 => Some(2_095_538_537u32),
+            40010 => Some((-1_427_103_200i32) as u32),
+            40042 => Some((-896_499_179i32) as u32),
+            40047 => Some(737_241_047),
+            40048 => Some(1_559_648_065),
+            40030 => Some(615_538_521),
+            _ => None,
+        };
+        if let Some(key) = callback {
+            self.invoke_host_func(key,&[],false)?;
+            return Ok(true);
+        }
+        match id {
+            40002 | 40003 => host.set_fullscreen(id == 40002),
+            40008 | 40013 | 40014 => {
+                let (mode, mask) = match id {40008 => (4,1), 40013 => (2,2), _ => (3,4)};
+                set_native_mode(self,host,if self.native_mode_bits & mask == 0 {mode}else{0});
+            }
+            40011 => return Ok(host.save_write_external(self.pending_save_snapshot.as_ref()).is_some()),
+            40012 => match host.save_read_external() {
+                None => return Ok(false),
+                Some(Some(save)) => self.queue_save_restore(save),
+                Some(None) => {}
+            },
+            40045 => {
+                if let Some(save)=self.pending_save_snapshot.as_ref() {
+                    let next=(host.config_load(b"QuickNum",0)+1).rem_euclid(8);
+                    if host.save_write_slot(10010,save,&self.snapshot_system_file()) {
+                        host.config_store(b"QuickNum",next);
+                        host.menu_notice("クイックセーブしました");
+                    }
+                }
+            }
+            40046 => if let Some(save)=host.save_read_slot(10003) {
+                self.queue_save_restore(save);
+            } else {
+                host.menu_notice("クイックセーブされていません");
+            },
+            40015 => {
+                for pressed in [true,false] {self.resume_with_input(crate::host::Input::Key{virtual_key:0x21,pressed},host);}
+            }
+            40017 => self.request_scene_transition(),
+            _=>{}
+        }
+        Ok(true)
+    }
+}

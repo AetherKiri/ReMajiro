@@ -1,11 +1,14 @@
 use std::time::SystemTime;
 use winit::window::WindowAttributes;
+#[cfg(windows)]
+mod license;
 pub fn install() {
     #[cfg(target_os = "macos")]
     engine::platform_services::install_desktop(macos::services());
     #[cfg(windows)]
     {
         engine::platform_services::install_message_choice(Box::new(message_box));
+        engine::platform_services::install_license_provider(license::status);
     }
     #[cfg(any(unix, windows))]
     engine::platform_services::install_save_time_formatter(Box::new(format_last_write_time));
@@ -46,6 +49,16 @@ mod macos {
 
     pub(super) fn services() -> engine::platform_services::DesktopServices {
         engine::platform_services::DesktopServices {
+            editor_paste: |paste| {
+                extern "C" { fn mj_editor_paste(paste: bool); }
+                unsafe { mj_editor_paste(paste) };
+            },
+            desktop_picture: |path, mode| {
+                use std::os::unix::ffi::OsStrExt;
+                extern "C" { fn mj_desktop_picture(path: *const std::ffi::c_char, mode: i32) -> i32; }
+                std::ffi::CString::new(path.as_os_str().as_bytes())
+                    .map_or(1, |path| unsafe { mj_desktop_picture(path.as_ptr(), mode) })
+            },
             clipboard_revision: || unsafe { NSPasteboard::generalPasteboard().changeCount() as i64 },
             clipboard_read: || unsafe {
                 NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString)

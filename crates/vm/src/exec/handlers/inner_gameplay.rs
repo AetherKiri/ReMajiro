@@ -2,14 +2,28 @@ use crate::exec::VmError;
 use crate::value::{Value, ValueData};
 use super::helpers::InnerArgs;
 use super::inner::InnerOutcome;
-pub(super) const HASHES: &[u32] = &[0x23D5D11D, 0xEBB5886C];
+pub(super) const HASHES: &[u32] = crate::mahjong::CALLS;
 impl crate::exec::Vm {
-    pub(super) fn handle_inner_gameplay(
+    pub(super) fn handle_inner_gameplay<H: crate::host::Host>(
         &mut self,
         hash: u32,
         count: usize,
         args: &[Value],
+        host: &mut H,
     ) -> Option<Result<InnerOutcome, VmError>> {
+        if HASHES.binary_search(&hash).is_err() {return None;}
+        let mut rules=std::mem::take(&mut self.mahjong);
+        let result=rules.invoke(self,hash,args,host.config_load(b"Nanido",1));
+        self.mahjong=rules;
+        match result {
+            Ok(crate::mahjong::Status::Done(n))=>{
+                self.stack.push(Value::int(n));
+                return Some(Ok(InnerOutcome::Normal));
+            }
+            Ok(crate::mahjong::Status::Yield)=>return Some(Ok(InnerOutcome::YieldNoPresent)),
+            Err(message)=>return Some(Err(VmError::Other(message))),
+            Ok(crate::mahjong::Status::NoEdition)=>{}
+        }
         match hash {
             0x23D5D11D => {
                 let player = InnerArgs::new(args, count).int_or(0, 0);
@@ -22,7 +36,7 @@ impl crate::exec::Vm {
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
-            _ => None,
+            _ => Some(Err(VmError::Other(format!("No matching installed Majiro tile rules for {hash:#010x}")))),
         }
     }
 }

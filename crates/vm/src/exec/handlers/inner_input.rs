@@ -4,8 +4,9 @@ use crate::host::{FrameInputCallbacks, Hotspot};
 use crate::value::Value;
 use super::inner::InnerOutcome;
 pub(super) const HASHES: &[u32] = &[
+    0x09C43040, 0x4FA8483F, 0xF103C078, 0x4AFC6E20,
     0x05B1A6E8, 0xD5999D46, 0xD34E9B28, 0x7F01F772, 0xDECB9C75, 0xC46925CF,
-    0xC47DBE4B, 0xBC6402C9, 0xA90F0E05, 0xF66CD6EA,
+    0xC47DBE4B, 0xBC6402C9, 0xA90F0E05, 0xF66CD6EA, 0xD08A57F8, 0xEFD59130,
     0x008ACBC0, 0x1204D7E8, 0xF63CB36C, 0xD6C3BBAC, 0x171AEE22, 0x2075C300, 0x892E9B20,
     0xB7E3E81C, 0x3670B283, 0x3C84073C, 0x72DB7ABF, 0x929A367D, 0xD4590BD3, 0xEFD49BC9,
     0x3A3BFB29, 0xA7C6E918, 0xD538F7B5, 0xF8D18340, 0xA909A32A, 0xAF6571AB, 0x18423EAA,
@@ -21,6 +22,30 @@ impl crate::exec::Vm {
         args: &[Value],
     ) -> Option<Result<InnerOutcome, crate::exec::VmError>> {
         match hash {
+            0x09C43040 | 0x4FA8483F => {
+                if hash == 0x09C43040 {
+                    let arg = |n| top_int(args, count, n).unwrap_or(0);
+                    host.display_viewport([arg(0), arg(1)], [arg(2),arg(3)], true);
+                } else {
+                    let zoom = args.last().and_then(Value::as_float).unwrap_or(0.0);
+                    let extent = ((zoom * 1000.0) as i32) & !1;
+                    let size = [host.get_render_width(), host.get_render_height()];
+                    let margin = size.map(|n| ((i64::from(extent) - i64::from(n)) / 2) as i32);
+                    host.display_viewport(size, margin, false);
+                }
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0x4AFC6E20 => {
+                let r = host.desktop_picture(top_str(args,count,0),top_int(args,count,1).unwrap_or(0));
+                self.stack.push(Value::int(r));
+                Some(Ok(InnerOutcome::Normal))
+            }
+            0xF103C078 => {
+                host.paste_to_editor();
+                self.stack.push(Value::int(0));
+                Some(Ok(InnerOutcome::Normal))
+            }
             0xC47DBE4B | 0xBC6402C9 | 0xA90F0E05 | 0xF66CD6EA => {
                 let value = match hash {
                     0xC47DBE4B => Value::string(host.clipboard_read()),
@@ -303,7 +328,7 @@ impl crate::exec::Vm {
             }
             // All five native dispatchers return zero for middle-button registration.
             // Middle-button input itself still reaches the scheduler's ordinary key latches.
-            0x50846AD3 => {
+            0x50846AD3 | 0xD08A57F8 | 0xEFD59130 => {
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }

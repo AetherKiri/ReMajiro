@@ -72,6 +72,7 @@ impl EngineHost {
             SettingsDialog::All => "CONFIG_ALL",
             SettingsDialog::Speed => "SPEEDCONFIG",
             SettingsDialog::Volume => "VOLUMECONFIG",
+            SettingsDialog::Screen => "SCREENOPTION",
         };
         let Some(dialog) = self.forms.templates.get(template).cloned() else {
             return true;
@@ -115,7 +116,7 @@ impl EngineHost {
                     }
                 }
             } else {
-                let page = usize::from(kind == SettingsDialog::Volume);
+                let page = match kind { SettingsDialog::Volume => 1, SettingsDialog::Screen => 2, _ => 0 };
                 if let Some(entry) =
                     self.setting_control(&mut settings, page, ctl, &ctl.id.to_string(), false)
                 {

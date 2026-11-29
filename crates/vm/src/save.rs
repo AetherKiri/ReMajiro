@@ -475,6 +475,8 @@ impl Vm {
         self.active_phase = CtxPhase::Initial;
         self.active_finalizer_target = None;
         self.next_function_id = 1;
+        self.mahjong.cancel_turn();
+        self.replacement_entry = None;
         self.scene_transition_requested = false;
         self.scheduler_no_present = false;
         self.schedule_resume = None;

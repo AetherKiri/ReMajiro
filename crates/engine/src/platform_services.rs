@@ -5,7 +5,12 @@ type SaveTimeFormatFn = Box<dyn Fn(SystemTime) -> Option<String> + Send + Sync>;
 static MESSAGE_BOX: OnceLock<MessageBoxFn> = OnceLock::new();
 static SAVE_TIME_FORMAT: OnceLock<SaveTimeFormatFn> = OnceLock::new();
 static APP_NAME: OnceLock<String> = OnceLock::new();
+static LICENSE_STATUS: OnceLock<fn(&[u8]) -> i32> = OnceLock::new();
+pub fn install_license_provider(provider: fn(&[u8]) -> i32) { let _ = LICENSE_STATUS.set(provider); }
+pub(crate) fn license_status(name: &[u8]) -> i32 { LICENSE_STATUS.get().map_or(1, |check| check(name)) }
 pub struct DesktopServices {
+    pub editor_paste: fn(bool),
+    pub desktop_picture: fn(&std::path::Path, i32) -> i32,
     pub clipboard_revision: fn() -> i64,
     pub clipboard_read: fn() -> String,
     pub clipboard_write: fn(&str),
@@ -44,3 +49,13 @@ pub fn format_save_last_write_time(modified: SystemTime) -> Option<String> {
     let format = SAVE_TIME_FORMAT.get()?;
     format(modified)
 }
+
+/// The desktop embedding supplies a hinted monochrome rasterizer. The font
+/// bytes must stay alive until the matching close call.
+pub type OpenCellFace = unsafe extern "C" fn(*const u8, usize, u32, i32, i32, bool) -> *mut std::ffi::c_void;
+pub type RenderCell = unsafe extern "C" fn(*mut std::ffi::c_void, u32, *mut u8, usize) -> i32;
+pub type CloseCellFace = unsafe extern "C" fn(*mut std::ffi::c_void);
+pub struct CellServices { pub open: OpenCellFace, pub render: RenderCell, pub close: CloseCellFace }
+static CELLS: OnceLock<CellServices> = OnceLock::new();
+pub fn install_cells(services: CellServices) { let _ = CELLS.set(services); }
+pub(crate) fn cells() -> Option<&'static CellServices> { CELLS.get() }

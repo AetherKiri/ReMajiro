@@ -545,7 +545,10 @@ pub fn patch_sav_description_with_layout(
     data[OFF_DESCRIPTION..OFF_DESCRIPTION + 128].copy_from_slice(&buf);
     Ok(())
 }
-fn read_header(data: &[u8], layout: &SavLayout) -> Result<SavHeader, SaveError> {
+pub fn read_header(data: &[u8], layout: &SavLayout) -> Result<SavHeader, SaveError> {
+    if data.len() < layout.header_size {
+        return Err(SaveError::Truncated { needed: layout.header_size, have: data.len() });
+    }
     let mut magic = [0u8; 16];
     magic.copy_from_slice(&data[..16]);
     if &magic[..15] != layout.magic {

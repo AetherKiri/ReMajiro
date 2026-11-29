@@ -44,6 +44,8 @@ impl Host for EngineHost {
     fn save_finish_command(&mut self) {
         self.save_last_command_active = false;
     }
+    fn license_status(&mut self, name: &[u8]) -> i32 { self.license_service.status(name) }
+    fn menu_notice(&mut self, message:&str) { self.show_menu_notice(message); }
     fn message_box(&mut self, style: u32, message: &[u8]) -> Option<bool> {
         if let Some(accepted) = self.message_result.take() { return Some(accepted); }
         let raw = message.split(|&b| b == 0).next().unwrap_or_default();
@@ -223,6 +225,12 @@ impl Host for EngineHost {
     }
     fn settings_dialog(&mut self, dialog: vm::host::SettingsDialog) -> bool {
         self.show_settings(dialog)
+    }
+    fn choose_save_slot(&mut self, loading: bool, last_slot: i32) -> Option<i32> {
+        self.show_slot_dialog(loading, last_slot)
+    }
+    fn register_voice_labels(&mut self, headings: bool, labels: &[&[u8]]) {
+        self.set_voice_labels(headings, labels);
     }
     fn config_get_quicksave_failsafe(&mut self) -> i32 {
         let default = self.forms.number("QUICKSAVE_FAILSAFE", 0);
@@ -1247,6 +1255,18 @@ impl Host for EngineHost {
     fn cursor_inside(&mut self) -> bool {
         self.cursor_inside_impl()
     }
+    fn display_viewport(&mut self, size: [i32; 2], margin: [i32; 2], clear: bool) {
+        let viewport = crate::render_model::DisplayViewport { size, margin };
+        if viewport.destination([self.internal_w, self.internal_h]).is_some() {
+            self.display_viewport = Some(viewport);
+            self.render_dirty = true;
+        }
+        if clear {
+            if let Some(page) = self.display_page {
+                self.grp_boxfill(page, 0, 0, self.internal_w as i32, self.internal_h as i32, 0);
+            }
+        }
+    }
     fn set_viewport_offset(&mut self, x: i32, y: i32) {
         self.set_viewport_offset_impl(x, y)
     }
@@ -1691,6 +1711,17 @@ impl Host for EngineHost {
         bytes.truncate(2031);
         bytes.push(0);
         bytes
+    }
+    fn paste_to_editor(&mut self) {
+        if let Some(os) = crate::platform_services::desktop() {
+            (os.editor_paste)(self.config_load_impl(b"IsUsePasteCtrlV", 0) != 0);
+        }
+    }
+    fn desktop_picture(&mut self, raw: &[u8], mode: i32) -> i32 {
+        let name = self.text_renderer.encoding.decode(raw).0;
+        let Some(path) = self.vfs.find_path(&name) else { return 1; };
+        let mode = if matches!(mode, 1 | 2) { mode } else { 0 };
+        crate::platform_services::desktop().map_or(4, |os| (os.desktop_picture)(&path, mode))
     }
     fn clipboard_write(&mut self, raw: &[u8]) {
         if let Some(os) = crate::platform_services::desktop() {

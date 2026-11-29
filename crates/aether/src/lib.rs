@@ -26,6 +26,7 @@ pub struct EmbeddedGame {
     edition_font: bool,
     wake: Option<Instant>,
     paused: bool,
+    pending_window_command: Option<u32>,
     requests: VecDeque<(&'static str, String)>,
 }
 
@@ -92,6 +93,7 @@ impl EmbeddedGame {
             None => EngineHost::with_profile(install.vfs, font, None, &profile)?,
         };
         host.enable_background_image_decode();
+        host.license_service = install.license_service;
         if std::env::var_os("MAJIRO_RENDER_PROFILE").is_some() {
             host.enable_render_profiling();
         }
@@ -102,6 +104,7 @@ impl EmbeddedGame {
         prepare_savedata(root, bank)?;
         host.set_save_dir(bank);
         host.apply_environment_config(&install.environment);
+        host.install_window_menu(install.menu);
         if let Some(name) = install.environment.get("FC_NAME") {
             let integer = |k: &str| {
                 install
@@ -118,7 +121,8 @@ impl EmbeddedGame {
             host.select_native_font_cache(&face, integer("FC_WIDTH"), integer("FC_HEIGHT"));
         }
         let presentation = Presentation::open(width, height)?;
-        let session = GameSession::embedded(host, &profile, 120_000);
+        let mut session = GameSession::embedded(host, &profile, 120_000);
+        if let Some(path) = install.executable_path { session.install_tile_rules(path); }
         Ok(Self {
             session,
             presentation,
@@ -132,6 +136,7 @@ impl EmbeddedGame {
             edition_font,
             wake: Some(Instant::now()),
             paused: false,
+            pending_window_command: None,
             requests: VecDeque::new(),
         })
     }
@@ -147,6 +152,12 @@ impl EmbeddedGame {
         // Script delays and animation timestamps are sampled at the beginning of the tick.
         // Rendering and readback consume part of this interval on the host display clock.
         let started = Instant::now();
+        if let Some(id) = self.pending_window_command.take() {
+            if !self.session.window_command(id)? {
+                self.pending_window_command = Some(id);
+                return Ok(());
+            }
+        }
         let state = self.session.on_frame();
         if let Some((frame, timings)) = self.session.take_embedded_frame() {
             self.presentation.submit(frame, timings)?;
@@ -245,6 +256,22 @@ impl EmbeddedGame {
                 initial
             ),
         ))
+    }
+    pub fn window_command(&mut self, id:u32) -> Result<(),String> {
+        if self.exited || self.session.awaiting_input_dialog() { return Ok(()); }
+        match id {
+            40001 => { self.requests.push_back(("runtime_end",String::new())); }
+            40007 => { self.requests.push_back(("majiro_capture_picture",String::new())); }
+            40049 => {
+                if self.session.window_wide_mode()? { self.session.refresh_window_menu(); }
+            }
+            _ => {
+                if !self.session.window_command(id)? { self.pending_window_command=Some(id); }
+                self.session.refresh_window_menu();
+            }
+        }
+        self.wake=Some(Instant::now());
+        Ok(())
     }
     pub fn answer_form(&mut self, response: &str) {
         self.session.answer_native_form(response);
