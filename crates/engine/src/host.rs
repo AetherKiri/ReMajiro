@@ -491,6 +491,10 @@ impl EngineHost {
                 }
             }
             self.cache_files.get(&(face.to_ascii_lowercase(), w, h)).into_iter().flatten().filter_map(|file| {
+                if self.vfs.line_scripts.as_ref().is_some_and(|pack|
+                    pack.foreign_cache_name(file, face, self.text_renderer.encoding)) {
+                    return None;
+                }
                 let bytes = std::fs::read(file).ok()?;
                 let mut cache = formats::font_cache::FontCache::parse(bytes)?;
                 cache.antialiased = file.file_name()?.to_string_lossy().to_ascii_lowercase().starts_with("fca_");

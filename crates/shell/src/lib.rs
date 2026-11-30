@@ -81,6 +81,13 @@ impl GameSession {
                     "could not load {}.mjo from loose files or ARC", profile.entry_script
                 )
             });
+        // Zannen's first-run script asks the player to demonstrate Japanese
+        // IME input, then stores 7 in this system variable. Aether supplies
+        // Unicode input itself. The Japanese and both localized executables
+        // share this exact start object.
+        if matches!(output, FrameOutput::Embedded(_)) && start.code_crc32 == 0xc92a_4082 {
+            vm.set_system_global_int(0x7e12_b26d, 7);
+        }
         let init_hash = crc32(profile.entry_label.as_bytes());
         let init_offset = start
             .entries

@@ -29,6 +29,7 @@ struct ArchiveChanges {
 }
 pub struct Vfs {
     changes: std::sync::RwLock<ArchiveChanges>,
+    pub(crate) line_scripts: Option<crate::installation::line_script::LineScripts>,
     asset_dirs: Vec<PathBuf>,
     file_index: HashMap<String, PathBuf>,
     mem_files: HashMap<String, Arc<Vec<u8>>>,
@@ -110,6 +111,22 @@ impl Vfs {
         }
         Ok(vfs)
     }
+    pub(crate) fn configure_line_scripts(&mut self, directory: &Path, localized: bool) {
+        self.line_scripts = Some(crate::installation::line_script::LineScripts { directory: directory.to_owned(), localized });
+        if !localized { return; }
+        // Loose update objects were unpacked under the Chinese Windows ACP.
+        // Majiro still addresses archive resources by their Japanese names.
+        let mut aliases = Vec::new();
+        for path in self.file_index.values() {
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue; };
+            if name.is_ascii() || !name.to_ascii_lowercase().ends_with(".mjo") { continue; }
+            let Some(original) = crate::installation::line_script::original_filename(name) else { continue; };
+            if directory.join(&original).with_extension("txt").is_file() {
+                aliases.push((original.to_lowercase(), path.clone()));
+            }
+        }
+        for (name, path) in aliases { self.file_index.entry(name).or_insert(path); }
+    }
     pub(crate) fn mount_executable_volumes(&mut self, image: &[u8], path: &Path) -> usize {
         let volumes = ArcIndex::embedded_volumes(image, path);
         let entries = volumes.iter().map(ArcIndex::entry_count).sum();
@@ -186,6 +203,7 @@ impl Vfs {
             }
         }
         Self {
+            line_scripts: None,
             asset_dirs,
             file_index,
             mem_files: HashMap::new(),
@@ -219,6 +237,7 @@ impl Vfs {
     }
     pub fn from_memory(entries: Vec<(String, Vec<u8>)>) -> Result<Self, String> {
         let mut vfs = Self {
+            line_scripts: None,
             asset_dirs: Vec::new(),
             file_index: HashMap::new(),
             mem_files: HashMap::new(),
@@ -237,6 +256,7 @@ impl Vfs {
         files: Vec<(String, u64)>,
     ) -> Result<Self, String> {
         let mut vfs = Self {
+            line_scripts: None,
             asset_dirs: Vec::new(),
             file_index: HashMap::new(),
             mem_files: HashMap::new(),

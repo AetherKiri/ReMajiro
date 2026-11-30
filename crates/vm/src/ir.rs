@@ -125,11 +125,19 @@ impl IrModule {
             entries: Vec::new(),
             body: Vec::new(),
         };
+        // Entry points and branches share the same instruction boundaries.
+        let mut boundaries = vec![false; mjo.data.len() + 1];
+        let mut ip = 0;
+        while ip < mjo.data.len() {
+            boundaries[ip] = true;
+            ip += instruction_size(&mjo.data, ip).unwrap_or(1);
+        }
+        boundaries[mjo.data.len()] = true;
         let mut boundary_labels: Vec<(usize, String)> = Vec::new();
         let mut offset_labels: std::collections::HashMap<usize, String> = Default::default();
         let mut entry_targets: Vec<Target> = Vec::with_capacity(mjo.entries.len());
         for (index, entry) in mjo.entries.iter().enumerate() {
-            let target = if is_instruction_boundary(&mjo.data, entry.offset as usize) {
+            let target = if boundaries.get(entry.offset as usize) == Some(&true) {
                 let offset = entry.offset as usize;
                 let label = offset_labels
                     .entry(offset)
@@ -147,7 +155,7 @@ impl IrModule {
         module.main = Some(
             match mjo.entries.iter().position(|e| e.offset == mjo.main_offset) {
                 Some(index) => entry_targets[index].clone(),
-                None if is_instruction_boundary(&mjo.data, mjo.main_offset as usize) => {
+                None if boundaries.get(mjo.main_offset as usize) == Some(&true) => {
                     let offset = mjo.main_offset as usize;
                     let label = offset_labels
                         .entry(offset)
@@ -169,7 +177,7 @@ impl IrModule {
             .collect();
         let code = &mjo.data;
         if version == IrVersion::V2 {
-            collect_control_flow_labels(code, &mut offset_labels, &mut boundary_labels);
+            collect_control_flow_labels(code, &boundaries, &mut offset_labels, &mut boundary_labels);
         }
         boundary_labels.sort_by_key(|(offset, _)| *offset);
         let mut labels = boundary_labels.into_iter().peekable();
@@ -221,24 +229,9 @@ impl IrModule {
         module
     }
 }
-fn is_instruction_boundary(code: &[u8], offset: usize) -> bool {
-    if offset > code.len() {
-        return false;
-    }
-    let mut ip = 0usize;
-    while ip < code.len() {
-        if ip == offset {
-            return true;
-        }
-        match instruction_size(code, ip) {
-            Some(size) => ip += size,
-            None => ip += 1,
-        }
-    }
-    ip == offset
-}
 fn collect_control_flow_labels(
     code: &[u8],
+    boundaries: &[bool],
     offset_labels: &mut std::collections::HashMap<usize, String>,
     boundary_labels: &mut Vec<(usize, String)>,
 ) {
@@ -260,13 +253,13 @@ fn collect_control_flow_labels(
         };
         if rel_i32(opcode) {
             let target = (ip as isize + 6 + rd_i32(0) as isize) as usize;
-            ensure_control_flow_label(code, target, offset_labels, boundary_labels);
+            ensure_control_flow_label(boundaries, target, offset_labels, boundary_labels);
         } else if opcode == 0x850 {
             let count = u16::from_le_bytes([operands[0], operands[1]]) as usize;
             for case in 0..count {
                 let target = (ip as isize + 8 + 4 * case as isize
                     + rd_i32(2 + case * 4) as isize) as usize;
-                ensure_control_flow_label(code, target, offset_labels, boundary_labels);
+                ensure_control_flow_label(boundaries, target, offset_labels, boundary_labels);
             }
         } else if matches!(opcode, 0x80F | 0x810) {
             let cached = u32::from_le_bytes([
@@ -277,7 +270,7 @@ fn collect_control_flow_labels(
             ]);
             if cached != 0 {
                 ensure_control_flow_label(
-                    code,
+                    boundaries,
                     cached as usize,
                     offset_labels,
                     boundary_labels,
@@ -288,12 +281,12 @@ fn collect_control_flow_labels(
     }
 }
 fn ensure_control_flow_label(
-    code: &[u8],
+    boundaries: &[bool],
     off: usize,
     offset_labels: &mut std::collections::HashMap<usize, String>,
     boundary_labels: &mut Vec<(usize, String)>,
 ) {
-    if off > code.len() || !is_instruction_boundary(code, off) {
+    if boundaries.get(off) != Some(&true) {
         return;
     }
     if !offset_labels.contains_key(&off) {

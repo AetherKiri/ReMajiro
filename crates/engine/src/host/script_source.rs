@@ -18,6 +18,10 @@ impl ScriptSource for MjoSource<'_> {
         let filename = native_script_filename(name);
         let data = self.vfs.find(&filename)?;
         let mut mjo = MjoFile::parse(&data).ok()?;
+        if let Some(localized) = self.vfs.line_scripts.as_ref().and_then(|pack| pack.active_directory())
+            .and_then(|directory| crate::installation::line_script::read(directory, &filename, &mjo)) {
+            mjo = localized;
+        }
         if let Some(patch) = self.patch {
             match patch.apply_script_transitions(&filename, &mut mjo.data) {
                 Ok(0) => {}

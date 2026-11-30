@@ -9,6 +9,7 @@ use std::{
 mod edition_font;
 mod font_patch;
 pub use font_patch::FontPatch;
+pub(crate) mod line_script;
 mod license;
 pub use license::LicenseService;
 
@@ -65,6 +66,7 @@ pub struct Installation {
 }
 impl Installation {
     pub fn text_encoding(&self, root: &Path) -> &'static str {
+        if self.vfs.line_scripts.as_ref().is_some_and(|pack| pack.localized) { return "GBK"; }
         if let Some(encoding) = self.font_patch.script_encoding {
             return encoding;
         }
@@ -83,8 +85,10 @@ impl Installation {
     }
 
     pub fn title(&self, encoding: &str) -> String {
-        let encoding =
-            text_codec(encoding).unwrap_or(encoding_rs::SHIFT_JIS);
+        let encoding = if self.vfs.line_scripts.as_ref().is_some_and(|pack| pack.localized) {
+            // The embedded environment is still the original Japanese resource.
+            encoding_rs::SHIFT_JIS
+        } else { text_codec(encoding).unwrap_or(encoding_rs::SHIFT_JIS) };
         self.environment
             .get("TITLEBAR")
             .map(|s| encoding.decode(s).0.replace('|', " "))
@@ -118,6 +122,16 @@ impl Installation {
             .filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")))
             .collect();
         candidates.sort();
+        let line_directory = line_script::directory(root);
+        if line_directory.is_some() {
+            if let Some(index) = candidates.iter().position(|path| {
+                fs::metadata(path).is_ok_and(|f| f.is_file() && f.len() <= 64 * 1024 * 1024)
+                    && fs::read(path).is_ok_and(|image| line_script::uses_reader(&image))
+            }) {
+                let localized = candidates.remove(index);
+                candidates.insert(0, localized);
+            }
+        }
         if let Some(entry) =
             executable.filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")))
         {
@@ -151,6 +165,9 @@ impl Installation {
             if vfs.exists(&name) {
                 config = name;
                 layout = version;
+                if let Some(directory) = &line_directory {
+                    vfs.configure_line_scripts(directory, line_script::uses_reader(&bytes));
+                }
                 embedded_entries = vfs.mount_executable_volumes(&bytes, &path);
                 if embedded_entries > 0 { font_patch = FontPatch::read(&bytes, root); }
                 executable_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
