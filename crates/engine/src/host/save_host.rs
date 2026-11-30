@@ -144,6 +144,7 @@ impl EngineHost {
         self.display_page = Some(self.base_page);
         eprintln!("[VIDEO] scene-cycle cleanup drops movie (boundary {boundary})");
         self.movie.cleanup();
+        self.movie_texture_stop();
         if preserve_audio {
             vm::text_trace!(
                 "[AUDIO] outer scene cycle preserves audio nodes ({boundary})"

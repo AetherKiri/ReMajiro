@@ -8,7 +8,7 @@ use std::{
 };
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct MediaState {
     status: u32,
     width: u32,
@@ -42,6 +42,7 @@ pub struct Player {
     startup: Option<Startup>,
     volume: i32,
     paused: bool,
+    dimensions: Option<(u32, u32)>,
     serial: Option<u64>,
     revision: u64,
     frame: Option<RenderMovieFrame>,
@@ -71,6 +72,7 @@ impl Player {
             startup: None,
             volume: 1000,
             paused: false,
+            dimensions: None,
             serial: None,
             revision: 0,
             frame: None,
@@ -84,7 +86,7 @@ impl MoviePlayback for Player {
         target: MovieTarget,
         volume: i32,
         start_ms: u32,
-        duration_ms: i32,
+        end_ms: i32,
         repeat: bool,
     ) -> bool {
         self.close();
@@ -94,7 +96,7 @@ impl MoviePlayback for Player {
         self.startup = Some(Startup::Open(path));
         self.target = target;
         self.start = start_ms;
-        self.end = (duration_ms >= 0).then_some(i64::from(start_ms) + i64::from(duration_ms));
+        self.end = (end_ms >= 0).then_some(i64::from(end_ms));
         self.repeat = repeat;
         self.volume = volume;
         self.paused = false;
@@ -153,7 +155,7 @@ impl MoviePlayback for Player {
             self.close();
             return true;
         }
-        if state.status == 3 || self.end.is_some_and(|t| state.position_ms >= t) {
+        if state.status == 3 || self.end.is_some_and(|t| state.position_ms > t) {
             if self.repeat
                 && (self.api.seek)(self.api.user, self.player, i64::from(self.start))
                 && (self.api.play)(self.api.user, self.player, true)
@@ -164,11 +166,12 @@ impl MoviePlayback for Player {
                 self.active = false;
             }
         }
-        if !self.target.visible || state.ready == 0 || self.serial == Some(state.serial) {
-            return false;
-        }
         let (w, h) = (state.width, state.height);
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 64 * 1024 * 1024 {
+            return false;
+        }
+        self.dimensions = Some((w, h));
+        if !self.target.visible || state.ready == 0 || self.serial == Some(state.serial) {
             return false;
         }
         let mut pixels = vec![0u8; w as usize * h as usize * 4];
@@ -210,6 +213,9 @@ impl MoviePlayback for Player {
     fn playing(&self) -> bool {
         self.active
     }
+    fn dimensions(&self) -> Option<(u32, u32)> {
+        self.dimensions
+    }
     fn frame(&self) -> Option<RenderMovieFrame> {
         self.frame.clone()
     }
@@ -220,6 +226,7 @@ impl MoviePlayback for Player {
             self.player = ptr::null_mut();
         }
         self.frame = None;
+        self.dimensions = None;
         self.serial = None;
         self.active = false;
     }
@@ -239,12 +246,18 @@ pub extern "C" fn mj_install_media(game: &mut super::EmbeddedGame, api: &MediaAp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::{EngineHost, Vfs};
+    use vm::host::Host;
 
-    #[test]
-    fn decoder_startup_can_be_skipped_paused_and_closed_between_ticks() {
-        struct Calls(Vec<&'static str>);
+    #[derive(Default)]
+    struct Decoder {
+        calls: Vec<&'static str>,
+        state: MediaState,
+    }
+
+    fn media_api(decoder: &mut Decoder) -> MediaApi {
         unsafe fn record(user: *mut c_void, op: &'static str) {
-            (*user.cast::<Calls>()).0.push(op);
+            (*user.cast::<Decoder>()).calls.push(op);
         }
         extern "C" fn open(user: *mut c_void, _: *const c_char) -> *mut c_void {
             unsafe {
@@ -274,22 +287,25 @@ mod tests {
                 record(u, "volume");
             }
         }
-        extern "C" fn state(_: *mut c_void, _: *mut c_void, _: *mut MediaState) -> bool {
-            false
+        extern "C" fn state(user: *mut c_void, _: *mut c_void, out: *mut MediaState) -> bool {
+            unsafe { out.write((*user.cast::<Decoder>()).state); }
+            true
         }
         extern "C" fn read(
             _: *mut c_void,
             _: *mut c_void,
-            _: *mut u8,
-            _: usize,
+            out: *mut u8,
+            len: usize,
             _: u32,
             _: u32,
         ) -> bool {
-            false
+            for pixel in unsafe { std::slice::from_raw_parts_mut(out, len) }.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&[1, 2, 3, 255]);
+            }
+            true
         }
-        let mut calls = Calls(Vec::new());
-        let api = MediaApi {
-            user: (&mut calls as *mut Calls).cast(),
+        MediaApi {
+            user: (decoder as *mut Decoder).cast(),
             open,
             close,
             play,
@@ -297,8 +313,13 @@ mod tests {
             volume,
             state,
             read,
-        };
-        let mut player = Player::new(api);
+        }
+    }
+
+    #[test]
+    fn decoder_startup_can_be_skipped_paused_and_closed_between_ticks() {
+        let mut decoder = Decoder::default();
+        let mut player = Player::new(media_api(&mut decoder));
         let start = |p: &mut Player| {
             p.open(
                 Path::new("opening.mpg"),
@@ -318,22 +339,63 @@ mod tests {
         assert!(start(&mut player));
         player.close();
         assert!(!player.prepare());
-        assert!(calls.0.is_empty());
+        assert!(decoder.calls.is_empty());
         assert!(start(&mut player));
         assert!(player.playing());
         assert!(player.prepare());
         player.pause(true);
         assert!(!player.poll());
         assert!(player.prepare());
-        assert_eq!(calls.0, ["open", "volume", "seek"]);
+        assert_eq!(decoder.calls, ["open", "volume", "seek"]);
         player.pause(false);
         assert!(start(&mut player));
         assert!(player.prepare());
         player.close();
         assert!(!player.playing());
         assert_eq!(
-            calls.0,
+            decoder.calls,
             ["open", "volume", "seek", "play", "close", "open", "close"]
         );
+    }
+
+    #[test]
+    fn texture_movie_page_survives_decoder_startup_and_ends_at_the_script_time() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("logo.mpg"), []).unwrap();
+        let mut decoder = Decoder::default();
+        let api = media_api(&mut decoder);
+        let mut host = EngineHost::new(Vfs::new(dir.path(), dir.path()));
+        host.install_movie_players(Box::new(Player::new(api)), Box::new(Player::new(api)));
+        host.movie_texture_play(b"logo.mpg", false, 200, 400);
+        assert!(host.movie_is_playing());
+        assert_eq!(host.movie_frame_update(), None);
+        while host.prepare_movie() {}
+        assert_eq!(host.movie_frame_update(), None);
+
+        decoder.state.width = 2;
+        decoder.state.height = 1;
+        let page = host.movie_frame_update().unwrap();
+        assert_ne!(page, 0);
+        assert_eq!((host.page_get_width(page), host.page_get_height(page)), (2, 1));
+        assert_eq!(host.page_get_pixel(page, 1, 0), 0);
+        decoder.state.ready = 1;
+        decoder.state.serial = 1;
+        decoder.state.position_ms = 400;
+        assert_eq!(host.movie_frame_update(), Some(page));
+        assert_eq!(host.page_get_pixel(page, 1, 0), 0x030201);
+        assert_eq!(host.movie_frame_update(), Some(page));
+        decoder.state.position_ms = 401;
+        assert!(!host.movie_is_playing());
+        assert_eq!(host.movie_frame_update(), Some(0));
+        assert_eq!(host.page_get_width(page), 0);
+
+        host.movie_texture_play(b"logo.mpg", false, 0, -1);
+        while host.prepare_movie() {}
+        let replay = host.movie_frame_update().unwrap();
+        assert_ne!(replay, 0);
+        host.movie_cleanup_present();
+        assert_eq!(host.page_get_width(replay), 0);
+        assert!(!host.movie_is_playing());
+        assert_eq!(host.movie_frame_update(), Some(0));
     }
 }

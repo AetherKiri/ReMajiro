@@ -495,18 +495,19 @@ pub trait Host {
         name: &[u8],
         loop_: bool,
         start_pos: u32,
-        duration: i32,
+        end_pos: i32,
     ) {
         eprintln!(
-            "[VIDEO] texture_play {:?} loop={} start={} dur={}",
-            String::from_utf8_lossy(name), loop_, start_pos, duration
+            "[VIDEO] texture_play {:?} loop={} start={} end={}",
+            String::from_utf8_lossy(name), loop_, start_pos, end_pos
         );
     }
     fn movie_texture_stop(&mut self) {}
     fn movie_texture_volume(&mut self, _volume: i32) {}
-    fn movie_frame_update(&mut self) -> u32 {
+    /// A pending decoder has no dimensions yet. Zero is the script's end-of-movie value.
+    fn movie_frame_update(&mut self) -> Option<u32> {
         eprintln!("[VIDEO] frame_update → 0 (trace: no texture)");
-        0
+        Some(0)
     }
     fn movie_cleanup_present(&mut self) {
         eprintln!("[VIDEO] cleanup_present");

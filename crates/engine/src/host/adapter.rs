@@ -1450,9 +1450,9 @@ impl Host for EngineHost {
                 },
             );
     }
-    fn movie_texture_play(&mut self, name: &[u8], repeat: bool, start: u32, duration: i32) {
+    fn movie_texture_play(&mut self, name: &[u8], repeat: bool, start: u32, end: i32) {
         self.movie_texture_stop();
-        self.texture_movie.play_range(&self.vfs, name, MovieTarget { visible: true, x: 0, y: 0, width: 0, height: 0 }, start, duration, repeat);
+        self.texture_movie.play_range(&self.vfs, name, MovieTarget { visible: true, x: 0, y: 0, width: 0, height: 0 }, start, end, repeat);
     }
     fn movie_texture_volume(&mut self, volume: i32) {
         self.texture_movie.set_volume(volume);
@@ -1461,24 +1461,36 @@ impl Host for EngineHost {
         self.texture_movie.cleanup();
         if let Some((page, _)) = self.movie_page.take() { self.page_release_impl(page); }
     }
-    fn movie_frame_update(&mut self) -> u32 {
-        self.texture_movie.poll(&mut self.audio);
-        let Some(frame) = self.texture_movie.current_frame() else { return 0; };
+    fn movie_frame_update(&mut self) -> Option<u32> {
+        if !self.texture_movie.is_playing(&mut self.audio).0 {
+            self.movie_texture_stop();
+            return Some(0);
+        }
+        let Some(frame) = self.texture_movie.current_frame() else {
+            if let Some((page, _)) = self.movie_page { return Some(page); }
+            // The native player allocates its bitmap when opening the stream and
+            // returns that same page while its first video sample is in flight.
+            let (w, h) = self.texture_movie.dimensions()?;
+            let page = self.page_create_impl(w as i32, h as i32, false);
+            self.movie_page = Some((page, 0));
+            return Some(page);
+        };
         let page = match self.movie_page {
-            Some((page, revision)) if revision == frame.revision => return page,
+            Some((page, revision)) if revision == frame.revision => return Some(page),
             Some((page, _)) if self.pages.contains_key(&page) => page,
             _ => self.alloc_handle(),
         };
-        let crate::render_model::RenderMoviePixels::Bgra8(bgra) = frame.pixels else { return 0; };
+        let crate::render_model::RenderMoviePixels::Bgra8(bgra) = frame.pixels else { return Some(0); };
         let mut pixels = bgra.as_ref().clone();
         for rgba in pixels.chunks_exact_mut(4) { rgba.swap(0, 2); }
         self.insert_page(page, frame.width, frame.height, pixels, None, false);
         self.movie_page = Some((page, frame.revision));
-        page
+        Some(page)
     }
     fn movie_cleanup_present(&mut self) {
         eprintln!("[VIDEO] vm opcode movie-stop cleanup");
         self.movie.cleanup();
+        self.movie_texture_stop();
         self.render_dirty = true;
     }
     fn movie_apply_config(&mut self, value: i32) {
@@ -1489,7 +1501,7 @@ impl Host for EngineHost {
         if frame_changed {
             self.render_dirty = true;
         }
-        playing
+        playing || self.texture_movie.is_playing(&mut self.audio).0
     }
     fn movie_wait_event_flags(&mut self, context_id: u32) -> u8 {
         self.movie_wait_event_flags_impl(context_id)

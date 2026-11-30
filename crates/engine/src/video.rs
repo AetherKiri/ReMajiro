@@ -212,7 +212,7 @@ struct MovieSession {
     fallback_clock: Option<Instant>,
     current_frame: Option<RenderMovieFrame>,
     target: MovieTarget,
-    decoder_ready: bool,
+    dimensions: Option<(u32, u32)>,
     decoder_finished: bool,
     failed: bool,
     latest_end_pts: Duration,
@@ -245,11 +245,12 @@ pub struct MovieTarget {
 pub trait MoviePlayback {
     /// Run one pending host decoder operation before the next script slice.
     fn prepare(&mut self) -> bool { false }
-    fn open(&mut self, path: &Path, target: MovieTarget, volume: i32, start_ms: u32, duration_ms: i32, repeat: bool) -> bool;
+    fn open(&mut self, path: &Path, target: MovieTarget, volume: i32, start_ms: u32, end_ms: i32, repeat: bool) -> bool;
     fn set_volume(&mut self, volume: i32);
     fn pause(&mut self, paused: bool);
     fn poll(&mut self) -> bool;
     fn playing(&self) -> bool;
+    fn dimensions(&self) -> Option<(u32, u32)>;
     fn frame(&self) -> Option<RenderMovieFrame>;
     fn close(&mut self);
 }
@@ -297,14 +298,14 @@ impl MoviePlayer {
     pub fn play(&mut self, vfs: &Vfs, raw_name: &[u8], target: MovieTarget) -> bool {
         self.play_range(vfs, raw_name, target, 0, -1, false)
     }
-    pub fn play_range(&mut self, vfs: &Vfs, raw_name: &[u8], target: MovieTarget, start_ms: u32, duration_ms: i32, repeat: bool) -> bool {
+    pub fn play_range(&mut self, vfs: &Vfs, raw_name: &[u8], target: MovieTarget, start_ms: u32, end_ms: i32, repeat: bool) -> bool {
         self.cleanup();
         let Some(path) = resolve_movie_path(vfs, raw_name) else {
             eprintln!("[VIDEO] movie file not found: {:?}", decode_movie_name(raw_name));
             return false;
         };
         if let Some(player) = &mut self.external {
-            return player.open(&path, target, self.volume, start_ms, duration_ms, repeat);
+            return player.open(&path, target, self.volume, start_ms, end_ms, repeat);
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let audio_buffer = Arc::new(MovieAudioBuffer::new());
@@ -336,7 +337,7 @@ impl MoviePlayer {
             fallback_clock: None,
             current_frame: None,
             target,
-            decoder_ready: false,
+            dimensions: None,
             decoder_finished: false,
             failed: false,
             latest_end_pts: Duration::ZERO,
@@ -351,7 +352,7 @@ impl MoviePlayer {
         while let Ok(event) = session.event_rx.try_recv() {
             match event {
                 DecoderEvent::Ready { width, height, audio } => {
-                    session.decoder_ready = true;
+                    session.dimensions = Some((width, height));
                     session.audio_format = audio;
                     eprintln!(
                         "[VIDEO] decoder ready {}x{} audio={:?}", width, height, audio
@@ -419,7 +420,7 @@ impl MoviePlayer {
                         session.fallback_clock.get_or_insert_with(Instant::now);
                     }
                 }
-            } else if session.decoder_ready {
+            } else if session.dimensions.is_some() {
                 session.fallback_clock.get_or_insert_with(Instant::now);
             }
         }
@@ -492,6 +493,10 @@ impl MoviePlayer {
     }
     pub fn audio_attached(&self) -> bool {
         self.session.as_ref().is_some_and(|session| session.audio_stream.is_some())
+    }
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        if let Some(player) = &self.external { return player.dimensions(); }
+        self.session.as_ref()?.dimensions
     }
     pub fn current_frame(&self) -> Option<RenderMovieFrame> {
         if let Some(player) = &self.external { return player.frame(); }

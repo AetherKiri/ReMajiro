@@ -411,22 +411,24 @@ impl crate::exec::Vm {
             }
             0x6F5689E4 => {
                 let name = top_str(args, count, 0);
-                let loop_ = top_int(args, count, 1).unwrap_or(0) != 0;
+                let loop_ = top_int(args, count, 1).unwrap_or(1) != 0;
                 let start_pos = top_int(args, count, 2).unwrap_or(0).max(0) as u32;
-                let duration = top_int(args, count, 3).unwrap_or(-1);
+                let end_pos = top_int(args, count, 3).unwrap_or(-1);
                 let skip = has_retval && self.native_effect_skip_active(host);
                 if !skip {
-                    host.movie_texture_play(name, loop_, start_pos, duration);
+                    host.movie_texture_play(name, loop_, start_pos, end_pos);
                 }
                 eprintln!(
-                    "[VIDEO] texture_play {:?} loop={} start={} dur={} skip={}",
-                    String::from_utf8_lossy(name), loop_, start_pos, duration, skip
+                    "[VIDEO] texture_play {:?} loop={} start={} end={} skip={}",
+                    String::from_utf8_lossy(name), loop_, start_pos, end_pos, skip
                 );
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
             0x78A31C03 => {
-                let page = host.movie_frame_update();
+                let Some(page) = host.movie_frame_update() else {
+                    return Some(Ok(InnerOutcome::AwaitResource));
+                };
                 eprintln!("[VIDEO] frame_update → page={}", page);
                 self.stack.push(Value::int(page as i32));
                 Some(Ok(InnerOutcome::Normal))

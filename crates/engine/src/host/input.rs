@@ -84,8 +84,10 @@ impl EngineHost {
     }
     pub(super) fn cursor_show_or_hide_impl(&mut self, show: bool) -> bool {
         let was_visible = self.cursor_visible;
-        self.cursor_visible = show;
-        self.cursor_visibility_dirty = true;
+        if show != was_visible && (show || self.cursor_inside_impl()) {
+            self.cursor_visible = show;
+            self.cursor_visibility_dirty = true;
+        }
         was_visible
     }
     pub(super) fn set_capslock_state_impl(&mut self, desired_on: bool) {
@@ -847,4 +849,27 @@ fn navigation_candidate(
             .map(|(_, index)| index)
     };
     choose(true).or_else(|| choose(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_only_applies_inside_the_game_and_show_restores_the_pointer() {
+        let mut host = EngineHost::new(Vfs::from_memory(Vec::new()).unwrap());
+        host.take_cursor_visibility();
+        assert!(host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), None);
+        host.deliver_input_impl(Input::PointerMove { x: 12, y: 24 });
+        assert!(host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), Some(false));
+        assert!(!host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), None);
+        host.deliver_input_impl(Input::PointerInside(false));
+        assert!(!host.cursor_show_or_hide_impl(true));
+        assert_eq!(host.take_cursor_visibility(), Some(true));
+        assert!(host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), None);
+    }
 }
