@@ -14,6 +14,7 @@ members = [
 ]
 
 [workspace.dependencies]
+dpi = "0.1"
 winit = "0.30"
 wgpu = "26"
 pollster = "0.4"

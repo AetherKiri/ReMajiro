@@ -392,7 +392,7 @@ impl Renderer {
             return Err(format!("invalid Majiro render size {width}x{height}"));
         }
         Ok(Self::assemble(gpu, adapter.get_info(), None, format, wgpu::CompositeAlphaMode::Auto,
-            (false, false, false), winit::dpi::PhysicalSize::new(width, height),
+            (false, false, false), dpi::PhysicalSize::new(width, height),
             PresentationConfig::default(), None, (width, height)))
     }
     pub fn read_rgba(&self, output: &mut [u8]) -> Result<(), String> {
@@ -401,7 +401,7 @@ impl Renderer {
     pub fn new_with_presentation_and_profile(
         instance: &wgpu::Instance,
         surface: wgpu::Surface<'static>,
-        size: winit::dpi::PhysicalSize<u32>,
+        size: dpi::PhysicalSize<u32>,
         presentation: PresentationConfig,
         profile: Option<RenderProfileConfig>,
         internal_size: (u32, u32),
@@ -422,7 +422,7 @@ impl Renderer {
     pub fn from_adapter(
         adapter: wgpu::Adapter,
         surface: wgpu::Surface<'static>,
-        size: winit::dpi::PhysicalSize<u32>,
+        size: dpi::PhysicalSize<u32>,
         presentation: PresentationConfig,
         profile: Option<RenderProfileConfig>,
         internal_size: (u32, u32),
@@ -457,7 +457,7 @@ impl Renderer {
     pub async fn from_adapter_async(
         adapter: wgpu::Adapter,
         surface: wgpu::Surface<'static>,
-        size: winit::dpi::PhysicalSize<u32>,
+        size: dpi::PhysicalSize<u32>,
         presentation: PresentationConfig,
         profile: Option<RenderProfileConfig>,
         internal_size: (u32, u32),
@@ -498,7 +498,7 @@ impl Renderer {
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
         timestamps: (bool, bool, bool),
-        size: winit::dpi::PhysicalSize<u32>,
+        size: dpi::PhysicalSize<u32>,
         presentation: PresentationConfig,
         profile: Option<RenderProfileConfig>,
         internal_size: (u32, u32),
@@ -616,7 +616,7 @@ impl Renderer {
             profile_counters: Cell::new(ResourceCounters::default()),
         }
     }
-    pub fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+    pub fn resize(&mut self, size: dpi::PhysicalSize<u32>) {
         let (w, h) = clamp_surface_size(
             size.width,
             size.height,

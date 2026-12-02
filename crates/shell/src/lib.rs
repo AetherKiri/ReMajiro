@@ -586,7 +586,7 @@ impl GameSession {
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         if let FrameOutput::Window(renderer) = &mut self.output {
-            renderer.resize(winit::dpi::PhysicalSize::new(width, height));
+            renderer.resize(dpi::PhysicalSize::new(width, height));
         }
     }
     pub fn persist_and_quit(&mut self) -> bool {

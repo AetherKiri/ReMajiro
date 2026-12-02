@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Desktop (Windows) adapters for engine ports: audio output, movie decoding, input translation, shell services"
 
+[features]
+default = ["windowing"]
+windowing = ["dep:winit"]
+
 [dependencies]
 engine = { path = "../engine" }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "wav", "vorbis", "symphonia-adpcm"] }
@@ -25,6 +29,7 @@ windows-sys = { version = "0.61.2", features = [
 
 [dependencies.winit]
 workspace = true
+optional = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
