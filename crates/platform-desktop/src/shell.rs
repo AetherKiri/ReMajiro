@@ -1,4 +1,5 @@
 use std::time::SystemTime;
+#[cfg(feature = "windowing")]
 use winit::window::WindowAttributes;
 #[cfg(windows)]
 mod license;
@@ -165,7 +166,7 @@ fn format_last_write_time(modified: SystemTime) -> Option<String> {
         ),
     )
 }
-#[cfg(windows)]
+#[cfg(all(feature = "windowing", windows))]
 pub fn with_application_icon(attributes: WindowAttributes) -> WindowAttributes {
     use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
     match winit::window::Icon::from_resource(1, None) {
@@ -178,7 +179,7 @@ pub fn with_application_icon(attributes: WindowAttributes) -> WindowAttributes {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(all(feature = "windowing", not(windows)))]
 pub fn with_application_icon(attributes: WindowAttributes) -> WindowAttributes {
     attributes
 }

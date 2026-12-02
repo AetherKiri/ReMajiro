@@ -1,4 +1,5 @@
 pub mod audio;
+#[cfg(feature = "windowing")]
 pub mod input;
 pub mod movie;
 pub mod shell;

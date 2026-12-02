@@ -8,4 +8,4 @@ description = "Platform-neutral game session: VM bootstrap, scheduler loop, fram
 engine = { path = "../engine" }
 formats = { path = "../formats" }
 vm = { path = "../vm" }
-winit = { workspace = true }
+dpi = { workspace = true }

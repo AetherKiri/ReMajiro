@@ -678,6 +678,7 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "dpi",
  "encoding_rs",
  "fontdue",
  "formats",
@@ -691,7 +692,6 @@ dependencies = [
  "vm",
  "web-time",
  "wgpu",
- "winit",
 ]
 
 [[package]]
@@ -2301,10 +2301,10 @@ dependencies = [
 name = "shell"
 version = "0.1.0"
 dependencies = [
+ "dpi",
  "engine",
  "formats",
  "vm",
- "winit",
 ]
 
 [[package]]

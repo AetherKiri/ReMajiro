@@ -11,7 +11,7 @@ crate-type = ["rlib", "staticlib"]
 engine = { path = "../engine" }
 formats = { path = "../formats" }
 shell = { path = "../shell" }
-platform-desktop = { path = "../platform-desktop" }
+platform-desktop = { path = "../platform-desktop", default-features = false }
 vm = { path = "../vm" }
 serde_json = "1"
 tempfile = "3"

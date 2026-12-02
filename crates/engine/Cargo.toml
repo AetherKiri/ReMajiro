@@ -16,7 +16,7 @@ serde_json = "1"
 toml = "0.8"
 
 wgpu = { workspace = true }
-winit = { workspace = true }
+dpi = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
 web-time = { workspace = true }
