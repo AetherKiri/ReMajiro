@@ -210,7 +210,7 @@ impl crate::exec::Vm {
                 Some(Ok(InnerOutcome::Normal))
             }
             0xC102BCC3 => {
-                if host.native_mode_pending() {
+                if self.ultra_fast_enabled || host.native_mode_pending() {
                     host.trigger_middle_input_pulse();
                     set_native_mode(self, host, 6);
                 }
@@ -286,7 +286,7 @@ impl crate::exec::Vm {
                 Some(Ok(InnerOutcome::Normal))
             }
             0xC438BA98 => {
-                host.save_finish_command();
+                host.begin_modal_input(self.active_function_id);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -738,10 +738,11 @@ impl crate::exec::Vm {
             0xEE6B328D => {
                 let (start_ts, duration, end) = three_ints(args);
                 let now = host.get_timestamp();
-                let elapsed = (now - start_ts).max(0);
+                // The timer accepts either endpoint and uses signed 32-bit
+                // tick arithmetic, including across a clock wrap.
                 let value = if duration > 0 {
-                    let clamped = elapsed.min(duration);
-                    (clamped as i64 * end as i64 / duration as i64) as i32
+                    let elapsed = now.wrapping_sub(start_ts).wrapping_abs().min(duration);
+                    elapsed.wrapping_mul(end) / duration
                 } else {
                     end
                 };
@@ -1183,5 +1184,38 @@ impl crate::exec::Vm {
             _=>{}
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod native_mode_tests {
+    use super::*;
+
+    #[test]
+    fn timer_measures_distance_in_both_directions() {
+        let mut vm = crate::Vm::new();
+        let mut host = crate::TraceHost;
+        for (start, duration, expected) in [(40, 100, 20), (-40, 100, 20), (200, 100, 50), (1, 0, 50)] {
+            let args = [Value::int(50), Value::int(duration), Value::int(start)];
+            vm.handle_inner_scene2(0xEE6B328D, 3, true, &mut host, &args).unwrap().unwrap();
+            assert_eq!(vm.stack.pop().unwrap().as_int(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn special_skip_obeys_the_script_enable_and_disable_calls() {
+        let mut vm = crate::Vm::new();
+        let mut host = crate::TraceHost;
+        for (op, active) in [
+            (0xC102BCC3, false), (0x8FE5D6E7, false), (0xC102BCC3, true),
+            (0x45ACD4A7, true), (0xC102BCC3, false),
+        ] {
+            vm.handle_inner_scene2(op, 0, true, &mut host, &[]).unwrap().unwrap();
+            assert_eq!(vm.native_mode_special, active);
+            if op == 0x45ACD4A7 {
+                assert_eq!(vm.stack.pop().unwrap().as_int(), Some(1));
+                set_native_mode(&mut vm, &mut host, 0);
+            }
+        }
     }
 }

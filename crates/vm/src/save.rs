@@ -270,9 +270,6 @@ impl Vm {
     pub(crate) fn queue_save_restore(&mut self, save: SavFile) {
         self.pending_load = Some(save);
     }
-    pub(crate) fn free_save_snapshot(&mut self) {
-        self.pending_save_snapshot = None;
-    }
     pub fn apply_pending_save_restore<H: Host>(
         &mut self,
         host: &mut H,

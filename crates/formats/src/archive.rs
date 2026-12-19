@@ -16,22 +16,27 @@ pub enum ArcVersion {
     V2,
     V3,
 }
-impl Archive {
-    pub fn parse(data: &[u8]) -> Result<Self, String> {
-        Self::parse_with(data, false)
-    }
-    pub fn parse_with(data: &[u8], decode_sjis: bool) -> Result<Self, String> {
+impl ArcVersion {
+    fn from_header(data: &[u8]) -> Result<Self, String> {
         if data.len() < 28 {
             return Err("too small".into());
         }
         let magic_end = data[..16].iter().position(|&b| b == 0).unwrap_or(16);
         let magic = std::str::from_utf8(&data[..magic_end]).map_err(|_| "bad magic")?;
-        let ver = match magic {
+        Ok(match magic {
             "MajiroArcV1.000" => ArcVersion::V1,
             "MajiroArcV2.000" => ArcVersion::V2,
             "MajiroArcV3.000" => ArcVersion::V3,
             _ => return Err(format!("unknown magic: '{}'", magic)),
-        };
+        })
+    }
+}
+impl Archive {
+    pub fn parse(data: &[u8]) -> Result<Self, String> {
+        Self::parse_with(data, false)
+    }
+    pub fn parse_with(data: &[u8], decode_sjis: bool) -> Result<Self, String> {
+        let ver = ArcVersion::from_header(data)?;
         let count = slip(data, 4) as usize;
         let names_off = slip(data, 5) as usize;
         let data_off = slip(data, 6) as usize;
@@ -184,6 +189,7 @@ impl ArcIndex {
         let mut header = [0u8; 28];
         file.read_exact(&mut header)
             .map_err(|e| format!("read header {}: {}", path.display(), e))?;
+        ArcVersion::from_header(&header)?;
         let data_off = slip(&header, 6) as usize;
         if data_off < header.len() || data_off as u64 > archive_len {
             return Err("bad data_off".into());
@@ -235,6 +241,7 @@ impl ArcIndex {
     ) -> Result<Self, String> {
         let archive_len = reader.size_of(name)?;
         let header = reader.read_at(name, 0, 28)?;
+        ArcVersion::from_header(&header)?;
         let data_off = slip(&header, 6) as u64;
         if data_off < 28 || data_off > archive_len {
             return Err("bad data_off".into());
@@ -253,17 +260,7 @@ impl ArcIndex {
         archive_len: u64,
         memory: Option<Vec<u8>>,
     ) -> Result<Self, String> {
-        if data.len() < 28 {
-            return Err("too small".into());
-        }
-        let magic_end = data[..16].iter().position(|&b| b == 0).unwrap_or(16);
-        let magic = std::str::from_utf8(&data[..magic_end]).map_err(|_| "bad magic")?;
-        let ver = match magic {
-            "MajiroArcV1.000" => ArcVersion::V1,
-            "MajiroArcV2.000" => ArcVersion::V2,
-            "MajiroArcV3.000" => ArcVersion::V3,
-            _ => return Err(format!("unknown magic: '{}'", magic)),
-        };
+        let ver = ArcVersion::from_header(data)?;
         let count = slip(data, 4) as usize;
         let names_off = slip(data, 5) as usize;
         let data_off = slip(data, 6) as usize;
@@ -379,6 +376,9 @@ impl ArcIndex {
     pub fn find(&self, name: &str) -> Option<Vec<u8>> {
         let (off, size) = self.find_name(name)?;
         self.read(off, size).ok()
+    }
+    pub fn contains_scripts(&self) -> bool {
+        self.files.keys().any(|name| name.ends_with(".mjo"))
     }
     pub fn entry_count(&self) -> usize {
         self.files.len()

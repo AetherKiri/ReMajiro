@@ -25,6 +25,7 @@ struct HotspotRuntime {
 #[derive(Debug, Default)]
 struct ContextInputState {
     hotspots: Vec<HotspotRuntime>,
+    suspended_hotspots: Vec<Vec<HotspotRuntime>>,
     origin: (i32, i32),
     frames: HashMap<usize, FrameInputRuntime>,
     navigation_reset_ms: i32,
@@ -404,7 +405,8 @@ pub struct EngineHost {
     clipboard_revision: i64,
     saved_mouse_pos_before_warp: Option<(i32, i32)>,
     cursor_visible: bool,
-    cursor_visibility_dirty: bool,
+    reported_cursor_visible: Option<bool>,
+    last_pointer_press: Option<Instant>,
     keyboard_enabled: bool,
     physical_keys: [u8; 128],
     key_live_held: [bool; 256],
@@ -723,7 +725,8 @@ impl EngineHost {
             clipboard_revision: crate::platform_services::desktop().map_or(0, |os| (os.clipboard_revision)()),
             saved_mouse_pos_before_warp: None,
             cursor_visible: true,
-            cursor_visibility_dirty: false,
+            reported_cursor_visible: Some(true),
+            last_pointer_press: None,
             keyboard_enabled: true,
             physical_keys: [0; 128],
             key_live_held: [false; 256],
@@ -1677,10 +1680,7 @@ impl EngineHost {
                 .get(handle)
                 .map(|animation| animation.current)
                 .unwrap_or(1.0);
-            let transform_enabled = self.sprite_rotations.contains_key(handle)
-                || self.sprite_xmodifies.contains_key(handle)
-                || self.sprite_ymodifies.contains_key(handle);
-            let (x, y) = if sprite.overlay || transform_enabled {
+            let (x, y) = if self.sprite_uses_center(*handle, sprite) {
                 (cx as f32 - source_width / 2.0, cy as f32 - source_height / 2.0)
             } else {
                 (cx as f32, cy as f32)

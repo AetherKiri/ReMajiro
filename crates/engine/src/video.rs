@@ -552,6 +552,14 @@ fn resolve_movie_path(vfs: &Vfs, raw_name: &[u8]) -> Option<PathBuf> {
     let lookup = |candidate: &str| resolve_movie_name_remote(vfs, candidate);
     #[cfg(not(target_arch = "wasm32"))]
     let lookup = |candidate: &str| resolve_movie_name(vfs, candidate);
+    // A subtitled companion is independent of the script and font codec.
+    if let Some((stem, ext)) = name.rsplit_once('.') {
+        if !stem.to_ascii_lowercase().ends_with("_chs") {
+            if let Some(path) = lookup(&format!("{stem}_chs.{ext}")) {
+                return Some(path);
+            }
+        }
+    }
     let direct = lookup(&name);
     #[cfg(target_arch = "wasm32")]
     let twin = mp4_twin_name(&name).and_then(|fallback| lookup(&fallback));
@@ -625,3 +633,24 @@ pub fn spawn_decoder(
     }
 }
 
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn subtitled_movie_wins_without_hiding_untranslated_clips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let movies = tmp.path().join("movie");
+        std::fs::create_dir(&movies).unwrap();
+        for clip in ["op.wmv", "op_chs.wmv", "logo.mpg"] {
+            std::fs::write(movies.join(clip), []).unwrap();
+        }
+        let vfs = Vfs::installed(tmp.path()).unwrap();
+        let subbed = movies.join("op_chs.wmv");
+        assert_eq!(resolve_movie_path(&vfs, b"op.wmv\0"), Some(subbed.clone()));
+        assert_eq!(resolve_movie_path(&vfs, b"movie\\op_chs.wmv"), Some(subbed));
+        assert_eq!(resolve_movie_path(&vfs, b"logo.mpg"), Some(movies.join("logo.mpg")));
+        assert_eq!(resolve_movie_path(&vfs, b"../op.wmv"), None);
+    }
+}

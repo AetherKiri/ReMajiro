@@ -193,6 +193,16 @@ impl EngineHost {
         });
         self.render_dirty = true;
     }
+    // Installing a transform changes the anchor even at 0 degrees and 100% scale.
+    // A plain blit can skip resampling there, but must keep the same origin as
+    // the live quad when a script captures the scene for a crossfade.
+    pub(super) fn sprite_uses_center(&self, handle: u32, sprite: &Sprite) -> bool {
+        sprite.overlay
+            || self.sprite_rotations.contains_key(&handle)
+            || self.sprite_xmodifies.contains_key(&handle)
+            || self.sprite_ymodifies.contains_key(&handle)
+    }
+
     pub(super) fn compose_frontbuffer_snapshot(&self) -> Option<Page> {
         let frontbuffer = base_page_handle(self.frontbuffer);
         let mut destination = self.pages.get(&frontbuffer)?.clone();
@@ -235,10 +245,7 @@ impl EngineHost {
                 .get(handle)
                 .map(|animation| animation.current)
                 .unwrap_or(1.0);
-            let transformed = (self.sprite_rotations.contains_key(handle)
-                || self.sprite_xmodifies.contains_key(handle)
-                || self.sprite_ymodifies.contains_key(handle))
-                && (rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0);
+            let transformed = rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0;
             let (paste_page, source_rect, paste_position, use_source_alpha) = if transformed {
                 let Some((transformed_page, position)) = rasterize_transformed_sprite(
                     source_page,
@@ -263,7 +270,7 @@ impl EngineHost {
                 );
                 (transformed_page, rect, position, true)
             } else {
-                let position = if sprite.overlay {
+                let position = if self.sprite_uses_center(*handle, sprite) {
                     (
                         anchor.0 - source_width as i32 / 2,
                         anchor.1 - source_height as i32 / 2,
@@ -371,10 +378,7 @@ impl EngineHost {
             .get(&sprite)
             .map(|animation| animation.current)
             .unwrap_or(1.0);
-        let transformed = (self.sprite_rotations.contains_key(&sprite)
-            || self.sprite_xmodifies.contains_key(&sprite)
-            || self.sprite_ymodifies.contains_key(&sprite))
-            && (rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0);
+        let transformed = rotation_degrees != 0.0 || scale_x != 1.0 || scale_y != 1.0;
         let anchor = position.or(sp.position).unwrap_or((100_000, 100_000));
         let (paste_page, source_rect, paste_position, use_source_alpha) = if transformed {
             let (transformed_page, position) = rasterize_transformed_sprite(
@@ -398,7 +402,7 @@ impl EngineHost {
             );
             (transformed_page, rect, position, true)
         } else {
-            let position = if sp.overlay {
+            let position = if self.sprite_uses_center(sprite, &sp) {
                 (anchor.0 - source_width as i32 / 2, anchor.1 - source_height as i32 / 2)
             } else {
                 anchor
@@ -1488,5 +1492,42 @@ fn native_sprite_query_position(sprite: &Sprite) -> Option<(i32, i32)> {
             ))
         }
         _ => sprite.position,
+    }
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+
+    #[test]
+    fn transition_copy_and_snapshot_keep_the_live_anchor_at_identity() {
+        for mode in 0..5 {
+            let mut host = EngineHost::new(Vfs::from_memory(Vec::new()).unwrap());
+            let front = host.page_create_impl(8, 6, false);
+            host.set_frontbuffer_impl(front);
+            let source = host.page_create_impl(4, 2, false);
+            Arc::make_mut(&mut host.pages.get_mut(&source).unwrap().pixels)[0] = 255;
+            let sprite = host.sprite_create_raw_impl(1, &[vm::Value::int(source as i32)]);
+            host.sprite_move_impl(sprite, 3, 2, None);
+            match mode {
+                0 => (),
+                1 => host.sprite_mark_overlay_impl(sprite),
+                2 => host.sprite_rotate_impl(sprite, 0.0, 0, false),
+                3 => host.sprite_xmodify_set_impl(sprite, 1.0, 0),
+                _ => host.sprite_ymodify_set_impl(sprite, 1.0, 0),
+            }
+            let (x, y) = if mode == 0 { (3, 2) } else { (1, 1) };
+            let frame = host.take_render_frame().unwrap();
+            let quad = frame.quads.iter().find(|q| q.page == source).unwrap();
+            assert_eq!((quad.x, quad.y), (x as f32, y as f32));
+            let pixel = ((y * 8 + x) * 4) as usize;
+            assert_eq!(host.compose_frontbuffer_snapshot().unwrap().pixels[pixel], 255);
+            let dst = host.page_create_impl(8, 6, false);
+            let copy = host.sprite_paste_impl(sprite, dst, None).unwrap();
+            assert_eq!(copy.destination_rect, [x, y, 4, 2]);
+            assert_eq!(host.pages[&dst].pixels[pixel], 255);
+            let offset = host.sprite_paste_impl(sprite, dst, Some((4, 3))).unwrap();
+            assert_eq!(offset.destination_rect, [x + 1, y + 1, 4, 2]);
+        }
     }
 }

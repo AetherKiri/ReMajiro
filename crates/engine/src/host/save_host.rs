@@ -160,7 +160,7 @@ impl EngineHost {
         self.clock_offset_ms = 0;
         self.last_animation_update_ms = None;
         self.cursor_visible = true;
-        self.cursor_visibility_dirty = true;
+        self.reported_cursor_visible = None;
         for sprite in self.sprites.values_mut() {
             sprite.position = Some((100_000, 100_000));
             sprite.position_animation = None;
@@ -439,10 +439,6 @@ impl EngineHost {
             return false;
         };
         self.blit_save_thumbnail(&thumbnail, dst_page, x, y)
-    }
-    pub(super) fn save_free_data_impl(&mut self) {
-        self.save_thumbnail = None;
-        self.save_last_command_active = false;
     }
     pub(super) fn save_begin_serialize_impl(&mut self) -> i32 {
         let was_available = self.save_dialog_avail_flag;

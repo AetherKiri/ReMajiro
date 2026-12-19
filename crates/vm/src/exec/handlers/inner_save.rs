@@ -151,9 +151,9 @@ impl crate::exec::Vm {
                 Some(Ok(InnerOutcome::Normal))
             }
             0x3378635D => {
-                self.free_save_snapshot();
-                host.save_free_data();
-                eprintln!("[SAVE] free_data");
+                // Closing the modal restores the caller's controls. The
+                // following slot write still needs the snapshot and thumbnail.
+                host.end_modal_input(self.active_function_id);
                 self.stack.push(Value::int(0));
                 Some(Ok(InnerOutcome::Normal))
             }
@@ -208,3 +208,16 @@ impl crate::exec::Vm {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn closing_confirmation_keeps_the_pending_quick_save() {
+        let mut vm = crate::Vm::new();
+        let mut host = crate::TraceHost;
+        vm.pending_save_snapshot = Some(formats::save::SavFile::default());
+        vm.handle_inner_scene2(0xC438BA98, 0, false, &mut host, &[]).unwrap().unwrap();
+        vm.handle_inner_save(0x3378635D, 0, false, &mut host, &[]).unwrap().unwrap();
+        assert!(vm.pending_save_snapshot.is_some());
+    }
+}

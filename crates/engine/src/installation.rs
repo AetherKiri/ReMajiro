@@ -65,7 +65,7 @@ pub struct Installation {
     pub environment: HashMap<String, Vec<u8>>,
 }
 impl Installation {
-    pub fn text_encoding(&self, root: &Path) -> &'static str {
+    pub fn text_encoding(&self, _root: &Path) -> &'static str {
         if self.vfs.line_scripts.as_ref().is_some_and(|pack| pack.localized) { return "GBK"; }
         if let Some(encoding) = self.font_patch.script_encoding {
             return encoding;
@@ -77,7 +77,7 @@ impl Installation {
                 let name = encoding_rs::GBK.decode(raw).0;
                 name.contains("中文") || name.contains("汉化")
             });
-        if translated || root.join("updateCHS.arc").is_file() {
+        if translated || self.vfs.localized_objects {
             "GBK"
         } else {
             "CP932"
