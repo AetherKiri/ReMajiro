@@ -667,9 +667,8 @@ pub trait Host {
     fn save_snapshot_allowed(&mut self) -> bool {
         true
     }
-    fn save_finish_command(&mut self) {
-        eprintln!("[SAVE] finish_command");
-    }
+    fn begin_modal_input(&mut self, _context_id: u32) {}
+    fn end_modal_input(&mut self, _context_id: u32) {}
     fn selected_font_face(&mut self) -> Vec<u8> {
         Vec::new()
     }
@@ -1272,9 +1271,6 @@ pub trait Host {
         );
         false
     }
-    fn save_free_data(&mut self) {
-        eprintln!("[SAVE] free_data");
-    }
     fn save_take_ready_flag(&mut self) -> i32 {
         eprintln!("[SAVE] take_ready_flag (trace: 0)");
         0
@@ -1363,7 +1359,7 @@ pub trait Host {
     }
     fn sprite_animate_add(&mut self, _sprite: u32, _keyframes: &[(i32, i32)]) {}
     fn page_is_invalid(&mut self, _page: u32) -> bool {
-        false
+        true
     }
     fn normalize_scheduler_delta(&mut self) {}
     fn scene_freeze_begin(&mut self) {}

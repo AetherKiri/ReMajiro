@@ -29,6 +29,7 @@ struct ArchiveChanges {
 }
 pub struct Vfs {
     changes: std::sync::RwLock<ArchiveChanges>,
+    pub(crate) localized_objects: bool,
     pub(crate) line_scripts: Option<crate::installation::line_script::LineScripts>,
     asset_dirs: Vec<PathBuf>,
     file_index: HashMap<String, PathBuf>,
@@ -88,22 +89,42 @@ impl Vfs {
             if stem.starts_with("update") { base = "update"; }
             let order = ["update", "fastdata", "scenario", "data", "slowdata", "stream", "voice"]
                 .iter().position(|group| *group == base).unwrap_or(7);
-            // Localized editions use named patch volumes (e.g. updateCHS).
-            let number = if base == "update" && stem[6..].chars().any(|c| !c.is_ascii_digit()) {
-                i32::MAX
-            } else { number };
-            layers.push((order, std::cmp::Reverse(number), !dir, name.clone(), path));
+            // Keep numbered Chinese patches above the original updates, then
+            // prefer the newest volume within the same edition.
+            let chs = stem.strip_prefix("update")
+                .and_then(|tail| tail.strip_suffix("chs"))
+                .map(|s| s.trim_end_matches('_'))
+                .filter(|s| s.bytes().all(|b| b.is_ascii_digit()));
+            let (tier, number) = if let Some(n) = chs {
+                (0, n.parse::<i32>().unwrap_or(0))
+            } else if base == "update" && stem[6..].chars().any(|c| !c.is_ascii_digit()) {
+                (1, 0)
+            } else {
+                (2, number)
+            };
+            layers.push((order, tier, std::cmp::Reverse(number), !dir, name.clone(), path));
         }
         layers.sort();
-        for (_, _, file, _, path) in layers {
+        for (_, tier, _, file, _, path) in layers {
+            let localized = tier == 0;
             if file {
-                if let Ok(index) = ArcIndex::open(&path) { vfs.archives.push(index); }
+                match ArcIndex::open(&path) {
+                    Ok(index) => {
+                        vfs.localized_objects |= localized && index.contains_scripts();
+                        vfs.archives.push(index);
+                    }
+                    Err(error) if localized => eprintln!(
+                        "[VFS] unavailable localized volume {}: {error}", path.display()
+                    ),
+                    Err(_) => (),
+                }
             } else {
                 for item in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
                     let item = item.map_err(|e| e.to_string())?;
                     if !item.path().is_file() { continue; }
                     let name = item.file_name().to_string_lossy().to_lowercase();
                     if !vfs.archives.iter().any(|arc| arc.find_name(&name).is_some()) {
+                        vfs.localized_objects |= localized && name.ends_with(".mjo");
                         vfs.file_index.entry(name).or_insert_with(|| item.path());
                     }
                 }
@@ -203,6 +224,7 @@ impl Vfs {
             }
         }
         Self {
+            localized_objects: false,
             line_scripts: None,
             asset_dirs,
             file_index,
@@ -237,6 +259,7 @@ impl Vfs {
     }
     pub fn from_memory(entries: Vec<(String, Vec<u8>)>) -> Result<Self, String> {
         let mut vfs = Self {
+            localized_objects: false,
             line_scripts: None,
             asset_dirs: Vec::new(),
             file_index: HashMap::new(),
@@ -256,6 +279,7 @@ impl Vfs {
         files: Vec<(String, u64)>,
     ) -> Result<Self, String> {
         let mut vfs = Self {
+            localized_objects: false,
             line_scripts: None,
             asset_dirs: Vec::new(),
             file_index: HashMap::new(),
@@ -473,3 +497,44 @@ fn dir_contains_patch_manifest(dir: &Path) -> bool {
     dir.join("patch.toml").is_file()
 }
 
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod installed_tests {
+    use super::*;
+
+    fn volume(name: &[u8], content: &[u8]) -> Vec<u8> {
+        let mut bytes = b"MajiroArcV1.000\0".to_vec();
+        let data = 44 + name.len() as u32;
+        for value in [1, 44, data, 0, data, 0, data + content.len() as u32] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(name);
+        bytes.extend(content);
+        bytes
+    }
+
+    #[test]
+    fn only_mounted_chinese_scripts_change_the_default_codec() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let script = b"start.mjo\0";
+        std::fs::write(root.join("update3.arc"), volume(script, b"original")).unwrap();
+        std::fs::write(root.join("update1_chs.arc"), [255; 28]).unwrap();
+        std::fs::write(root.join("update2_chs.arc"), volume(b"menu.rct\0", b"menu")).unwrap();
+        let vfs = Vfs::installed(root).unwrap();
+        assert!(!vfs.localized_objects);
+        assert_eq!(vfs.find("start.mjo").unwrap(), b"original");
+        assert_eq!(vfs.find("menu.rct").unwrap(), b"menu");
+
+        std::fs::write(root.join("update1_chs.arc"), volume(script, b"translated")).unwrap();
+        let vfs = Vfs::installed(root).unwrap();
+        assert!(vfs.localized_objects);
+        assert_eq!(vfs.find("start.mjo").unwrap(), b"translated");
+        let patch = root.join("Update10_CHS");
+        std::fs::create_dir(&patch).unwrap();
+        std::fs::write(patch.join("START.MJO"), b"revised").unwrap();
+        let vfs = Vfs::installed(root).unwrap();
+        assert!(vfs.localized_objects);
+        assert_eq!(vfs.find("start.mjo").unwrap(), b"revised");
+    }
+}

@@ -1544,3 +1544,21 @@ fn write_native_plane_region(
         pixels[offset..offset + 3].copy_from_slice(value);
     }
 }
+
+#[cfg(test)]
+mod page_lifetime_tests {
+    use super::*;
+
+    #[test]
+    fn page_query_tracks_color_and_owned_mask_lifetime() {
+        let mut host = EngineHost::new(Vfs::from_memory(Vec::new()).unwrap());
+        assert!(host.page_is_invalid(0));
+        let page = host.page_create_with_antidata_impl(4, 2, false);
+        let mask = host.page_get_alpha_impl(page);
+        assert!(!host.page_is_invalid(page));
+        assert!(!host.page_is_invalid(mask));
+        host.page_release_impl(page);
+        assert!(host.page_is_invalid(page));
+        assert!(host.page_is_invalid(mask));
+    }
+}

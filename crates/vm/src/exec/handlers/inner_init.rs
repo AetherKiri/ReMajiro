@@ -214,8 +214,9 @@ impl crate::exec::Vm {
             }
             0x8D84B83F => {
                 let page = InnerArgs::new(args, count).int_or(0, 0) as u32;
-                let invalid = host.page_is_invalid(page);
-                self.stack.push(Value::int(if invalid { 1 } else { 0 }));
+                // The native lookup returns zero on success. The VM exposes
+                // the inverse, so scripts can reuse live work pages.
+                self.stack.push(Value::int(i32::from(!host.page_is_invalid(page))));
                 Some(InnerOutcome::Normal)
             }
             0x57EFA275 => {

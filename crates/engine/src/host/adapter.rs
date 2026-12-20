@@ -45,8 +45,18 @@ impl Host for EngineHost {
     fn save_set_dialog_available(&mut self, available: bool) {
         self.save_set_dialog_available_impl(available)
     }
-    fn save_finish_command(&mut self) {
+    fn begin_modal_input(&mut self, context_id: u32) {
         self.save_last_command_active = false;
+        let input = self.input_contexts.entry(context_id).or_default();
+        input.suspended_hotspots.push(std::mem::take(&mut input.hotspots));
+    }
+    fn end_modal_input(&mut self, context_id: u32) {
+        self.save_last_command_active = false;
+        if let Some(input) = self.input_contexts.get_mut(&context_id) {
+            if let Some(previous) = input.suspended_hotspots.pop() {
+                input.hotspots = previous;
+            }
+        }
     }
     fn license_status(&mut self, name: &[u8]) -> i32 { self.license_service.status(name) }
     fn menu_notice(&mut self, message:&str) { self.show_menu_notice(message); }
@@ -177,9 +187,6 @@ impl Host for EngineHost {
             self.queue_logical_rect_if_changed(before, dst_page, [x, y, width, height]);
         }
         changed
-    }
-    fn save_free_data(&mut self) {
-        self.save_free_data_impl()
     }
     fn save_begin_serialize(&mut self) -> i32 {
         self.save_begin_serialize_impl()
@@ -512,6 +519,9 @@ impl Host for EngineHost {
     }
     fn set_frontbuffer(&mut self, page: u32) -> u32 {
         self.set_frontbuffer_impl(page)
+    }
+    fn page_is_invalid(&mut self, page: u32) -> bool {
+        !self.pages.contains_key(&page)
     }
     fn page_get_width(&mut self, page: u32) -> i32 {
         self.page_get_width_impl(page)

@@ -17,6 +17,7 @@ impl EngineHost {
         self.snapshot_button_edges = [false; 3];
         self.input_contexts.clear();
         self.mouse_capture = Default::default();
+        self.last_pointer_press = None;
         self.viewport_offset = (0, 0);
         self.display_viewport = None;
     }
@@ -76,17 +77,21 @@ impl EngineHost {
             .map(|path| ("majiro_cursor_image", path.to_string_lossy().into_owned()))
     }
     pub fn take_cursor_visibility(&mut self) -> Option<bool> {
-        self.cursor_visibility_dirty
-            .then(|| {
-                self.cursor_visibility_dirty = false;
-                self.cursor_visible
-            })
+        // Some scripts only notice movement when hiding the idle cursor. Keep
+        // it discoverable while clicking in place without changing the previous
+        // visibility returned to the VM. Use real time even during fast-forward.
+        let visible = self.cursor_visible || self.last_pointer_press
+            .is_some_and(|press| press.elapsed().as_millis() < 2000);
+        if self.reported_cursor_visible == Some(visible) {
+            return None;
+        }
+        self.reported_cursor_visible = Some(visible);
+        Some(visible)
     }
     pub(super) fn cursor_show_or_hide_impl(&mut self, show: bool) -> bool {
         let was_visible = self.cursor_visible;
         if show != was_visible && (show || self.cursor_inside_impl()) {
             self.cursor_visible = show;
-            self.cursor_visibility_dirty = true;
         }
         was_visible
     }
@@ -386,6 +391,7 @@ impl EngineHost {
         );
         match input {
             Input::Click { x, y } => {
+                self.last_pointer_press = Some(Instant::now());
                 self.logical_pointer_override = None;
                 self.mouse_pos = (x, y);
                 self.cursor_inside = true;
@@ -405,6 +411,7 @@ impl EngineHost {
                 self.cursor_inside = true;
             }
             Input::PointerButton { button, pressed, x, y } => {
+                if pressed { self.last_pointer_press = Some(Instant::now()); }
                 self.logical_pointer_override = None;
                 self.mouse_pos = (x, y);
                 self.cursor_inside = true;
@@ -854,6 +861,45 @@ fn navigation_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_modal_restores_the_callers_hotspots_and_keeps_the_thumbnail() {
+        let mut host = EngineHost::new(Vfs::from_memory(Vec::new()).unwrap());
+        let page = host.page_create_impl(8, 6, false);
+        host.save_make_thumbnail_impl(4, 3, Some(page));
+        let button = Hotspot {
+            id: 1, x: 0, y: 0, width: 2, height: 2,
+            on_enter: 0, on_leave: 0, on_click: 1, group: 0,
+        };
+        host.add_hotspot_impl(5, 1, button);
+        host.begin_modal_input(5);
+        assert!(host.input_contexts[&5].hotspots.is_empty());
+        host.add_hotspot_impl(5, 2, Hotspot { id: 2, ..button });
+        host.end_modal_input(5);
+        assert_eq!(host.input_contexts[&5].hotspots.len(), 1);
+        assert_eq!(host.input_contexts[&5].hotspots[0].hotspot, button);
+        assert!(host.save_thumbnail.is_some());
+    }
+
+    #[test]
+    fn stationary_clicks_reveal_idle_cursor_without_changing_script_state() {
+        let mut host = EngineHost::new(Vfs::from_memory(Vec::new()).unwrap());
+        host.deliver_input_impl(Input::PointerMove { x: 12, y: 24 });
+        assert!(host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), Some(false));
+        host.deliver_input_impl(Input::PointerButton {
+            button: PointerButton::Left, pressed: true, x: 12, y: 24,
+        });
+        assert_eq!(host.take_cursor_visibility(), Some(true));
+        assert!(!host.cursor_show_or_hide_impl(false));
+        assert_eq!(host.take_cursor_visibility(), None);
+        host.last_pointer_press = Some(Instant::now() - std::time::Duration::from_secs(3));
+        assert_eq!(host.take_cursor_visibility(), Some(false));
+        host.deliver_input_impl(Input::Click { x: 12, y: 24 });
+        assert_eq!(host.take_cursor_visibility(), Some(true));
+        host.reset_input_for_load_impl();
+        assert_eq!(host.take_cursor_visibility(), Some(false));
+    }
 
     #[test]
     fn hide_only_applies_inside_the_game_and_show_restores_the_pointer() {
