@@ -1,6 +1,9 @@
 use encoding_rs::{Encoding, BIG5, EUC_JP, EUC_KR, GB18030, GBK, SHIFT_JIS, UTF_8};
 use std::borrow::Cow;
 
+/// In some GBK translations this private-use glyph separates the speaker and line.
+pub const GBK_NAME_SEPARATOR: &[u8; 2] = &[0xa7, 0x7c];
+
 /// Advance over one encoded character before interpreting any ASCII-valued
 /// trail byte as a path separator or an inline control.
 pub fn encoded_char_width(encoding: &'static Encoding, bytes: &[u8]) -> usize {
