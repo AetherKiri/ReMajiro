@@ -371,6 +371,14 @@ impl Vfs {
         }
         None
     }
+    /// Reference layout for localized objects that shadow the scenario archive.
+    pub(crate) fn original_scenario(&self, name: &str) -> Option<Vec<u8>> {
+        let changes = self.changes.read().unwrap_or_else(|p| p.into_inner());
+        if changes.released.contains("scenario") { return None; }
+        self.archives.iter()
+            .find(|arc| arc.archive_stem().eq_ignore_ascii_case("scenario"))?
+            .find(name)
+    }
     pub(crate) fn installed_document(&self, name: &str) -> Option<PathBuf> {
         let root = self.base_path.as_ref()?.canonicalize().ok()?;
         if name.starts_with(['/', '\\']) || name.contains(':') { return None; }
