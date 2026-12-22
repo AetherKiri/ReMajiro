@@ -52,6 +52,20 @@ fn parse_environment(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
     environment
 }
 
+fn gbk_title(raw: &[u8]) -> bool {
+    let (title, invalid) = encoding_rs::GBK.decode_without_bom_handling(raw);
+    if title.contains("中文") || title.contains("汉化") {
+        return true;
+    }
+    // A plain update.arc may translate just TITLEBAR, leaving APPNAME in
+    // Japanese. Both codecs accept many kanji, so keep CP932 when ambiguous.
+    !invalid
+        && title.chars().filter(|c| ('一'..='\u{9fff}').contains(c)).nth(1).is_some()
+        && encoding_rs::SHIFT_JIS
+            .decode_without_bom_handling_and_without_replacement(raw)
+            .is_none()
+}
+
 pub struct Installation {
     pub executable_path: Option<PathBuf>,
     pub executable_name: String,
@@ -73,10 +87,7 @@ impl Installation {
         let translated = ["TITLEBAR", "APPNAME"]
             .iter()
             .filter_map(|key| self.environment.get(*key))
-            .any(|raw| {
-                let name = encoding_rs::GBK.decode(raw).0;
-                name.contains("中文") || name.contains("汉化")
-            });
+            .any(|raw| gbk_title(raw));
         if translated || self.vfs.localized_objects {
             "GBK"
         } else {
@@ -238,6 +249,44 @@ impl Installation {
 #[cfg(test)]
 mod environment_tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_or_damaged_titles_do_not_select_gbk() {
+        assert!(!gbk_title(b"Example"));
+        // Both codecs can decode these two characters without errors.
+        assert!(!gbk_title(&encoding_rs::GBK.encode("你好").0));
+        assert!(!gbk_title(&encoding_rs::GBK.encode("版").0));
+        assert!(!gbk_title(b"\xff\xff"));
+        assert!(gbk_title(&encoding_rs::GBK.encode("中文").0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unmarked_update_can_translate_the_title_but_leave_the_app_name_in_japanese() {
+        let tmp = tempfile::tempdir().unwrap();
+        let update = tmp.path().join("update");
+        fs::create_dir(&update).unwrap();
+        let title = "片羽重制版(カタハネ|-An'|call|Belle-)";
+        let original = encoding_rs::SHIFT_JIS.encode("カタハネ|―An'|call|Belle―").0;
+        let mut env = b"CLIENT_WIDTH 1280\nCLIENT_HEIGHT 720\nTITLEBAR ".to_vec();
+        let prefix = env.len();
+        env.extend_from_slice(&encoding_rs::GBK.encode(title).0);
+        env.extend_from_slice(b"\nAPPNAME ");
+        env.extend_from_slice(&original);
+        fs::write(update.join("majiro.env"), &env).unwrap();
+        let install = Installation::open(tmp.path(), None).unwrap();
+        let encoding = install.text_encoding(tmp.path());
+        assert_eq!(encoding, "GBK");
+        assert_eq!(install.title(encoding), title.replace('|', " "));
+
+        // A Japanese environment in the same kind of update remains CP932.
+        env.truncate(prefix);
+        env.extend_from_slice(&original);
+        fs::write(update.join("majiro.env"), env).unwrap();
+        let install = Installation::open(tmp.path(), None).unwrap();
+        assert_eq!(install.text_encoding(tmp.path()), "CP932");
+    }
+
     #[test]
     fn environment_preserves_localized_titles_spaces_and_inline_urls() {
         let title = encoding_rs::GBK

@@ -88,6 +88,13 @@ impl EmbeddedGame {
         platform_desktop::movie::install();
         let packaged = font.is_none().then(|| install.edition_font(encoding, read_font_archive)).flatten();
         let edition_font = packaged.is_some();
+        // The default Japanese face lacks common simplified Chinese glyphs.
+        // A user-selected or packaged face still takes precedence.
+        #[cfg(target_os = "macos")]
+        let font = font.or_else(|| {
+            let face = Path::new("/System/Library/Fonts/Hiragino Sans GB.ttc");
+            (matches!(encoding, "GBK" | "GB18030") && face.is_file()).then_some(face)
+        });
         let mut host = match packaged {
             Some(face) => EngineHost::with_edition_font(install.vfs, face, &profile),
             None => EngineHost::with_profile(install.vfs, font, None, &profile)?,

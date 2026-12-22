@@ -503,9 +503,21 @@ fn split_name_popup(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> O
     let bytes = bytes.split(|&b| b == 0).next()?;
     let (quote, _, unrepresentable) = encoding.encode("「");
     if unrepresentable { return None; }
-    let index = crate::text::encoded_char_indices(encoding, bytes)
-        .find(|&i| bytes[i..].starts_with(&quote))?;
-    (index != 0).then(|| (bytes[..index].to_vec(), bytes[index..].to_vec()))
+    // Some GBK editions replace the native opening-quote delimiter with a
+    // dedicated name separator. The actual quotation marks follow it.
+    let gbk = encoding == encoding_rs::GBK || encoding == encoding_rs::GB18030;
+    for i in crate::text::encoded_char_indices(encoding, bytes) {
+        let tail = &bytes[i..];
+        if gbk {
+            if let Some(line) = tail.strip_prefix(crate::text::GBK_NAME_SEPARATOR) {
+                return (i != 0).then(|| (bytes[..i].to_vec(), line.to_vec()));
+            }
+        }
+        if tail.starts_with(&quote) {
+            return (i != 0).then(|| (bytes[..i].to_vec(), tail.to_vec()));
+        }
+    }
+    None
 }
 
 fn inline_record_markers(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> InlineRecordMarkers {
@@ -2338,6 +2350,24 @@ mod localized_dialogue_tests {
             assert_eq!(encoding.decode(&line).0, "「台詞」");
             assert!(split_name_popup(&line, encoding).is_none());
         }
+    }
+
+    #[test]
+    fn gbk_popup_marker_is_not_part_of_the_name_or_text() {
+        for encoding in [encoding_rs::GBK, encoding_rs::GB18030] {
+            for dialogue in ["【旁白】", "「对白」", "（心声）"] {
+                let mut src = encoding.encode("角色").0.into_owned();
+                src.extend_from_slice(&[0xa7, 0x7c]);
+                src.extend_from_slice(&encoding.encode(dialogue).0);
+                let (name, line) = split_name_popup(&src, encoding).unwrap();
+                assert_eq!(encoding.decode(&name).0, "角色");
+                assert_eq!(encoding.decode(&line).0, dialogue);
+                assert!(split_name_popup(&line, encoding).is_none());
+            }
+        }
+        let marker = b"name\xa7|text";
+        assert!(split_name_popup(marker, encoding_rs::SHIFT_JIS).is_none());
+        assert!(split_name_popup(b"\xb0\xa7|text", encoding_rs::GBK).is_none());
     }
 
     #[test]
