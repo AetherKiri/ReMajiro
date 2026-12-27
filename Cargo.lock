@@ -30,6 +30,7 @@ version = "0.1.0"
 dependencies = [
  "engine",
  "formats",
+ "ndk-context",
  "platform-desktop",
  "serde_json",
  "shell",

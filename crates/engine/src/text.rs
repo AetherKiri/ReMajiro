@@ -1476,6 +1476,12 @@ fn resolve_font_path(requested: Option<&Path>) -> Option<PathBuf> {
     SYSTEM_FONT_CANDIDATES.iter().copied().map(PathBuf::from).find(|path| path.is_file())
 }
 const SYSTEM_FONT_CANDIDATES: &[&str] = &[
+    #[cfg(target_os = "android")]
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    #[cfg(target_os = "android")]
+    "/system/fonts/NotoSerifCJK-Regular.ttc",
+    #[cfg(target_os = "android")]
+    "/system/fonts/DroidSansFallback.ttf",
     r"C:\Windows\Fonts\msyh.ttc",
     r"C:\Windows\Fonts\msgothic.ttc",
     r"C:\Windows\Fonts\meiryo.ttc",

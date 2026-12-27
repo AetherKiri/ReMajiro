@@ -9,6 +9,24 @@ use vm::host::{Input, PointerButton};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// # Safety
+/// The host must retain the JavaVM and global Application reference for the
+/// process lifetime. Call before opening the first session that uses CPAL.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn mj_initialize_android(vm: *mut c_void, application: *mut c_void) -> bool {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    if vm.is_null() || application.is_null() {
+        return false;
+    }
+    catch_unwind(|| {
+        INIT.call_once(|| unsafe {
+            ndk_context::initialize_android_context(vm, application);
+        });
+    })
+    .is_ok()
+}
+
 unsafe fn string<'a>(value: *const c_char) -> Result<&'a str> {
     if value.is_null() {
         return Err("missing UTF-8 argument".into());
